@@ -1,3 +1,4 @@
+const H = require('./agent-smoke-helpers.cjs')
 // Build first: npm run build && node scripts/smoke.cjs
 // Real Electron + real installed pi. Isolates GUI userData/workspace; never resumes user sessions.
 // Only PIDs descended from this script's Electron instance are inspected/terminated.
@@ -160,10 +161,10 @@ async function launch(options = {}) {
   await connectPage(page, app)
   await waitFor(() => app.eval(options.waitForSession === false ? `!!document.querySelector('.titlebar')` : `!!document.querySelector('textarea')`), 'restored session input', 30000)
   assert.equal(await app.eval('location.protocol'), 'file:')
-  const layout = await app.eval('window.spi.loadLayout()')
+  const layout = await H.layout(app)
   assert.equal(layout.selectedDir, workspace, 'Must use isolated profile')
-  assert.ok(layout.sessions.every(s => s.cwd === workspace), 'Deleted cwd must be filtered from layout')
-  await app.eval(`window.__smokeEvents=[];window.__smokeOff=window.spi.onPiEvent(e=>window.__smokeEvents.push({...e,receivedAt:Date.now()}))`)
+  assert.ok((await H.agent(app,'list')).every(b=>b.cwd===workspace), 'Unavailable saved directory must not create a live binding')
+  await app.eval(`window.__smokeEvents=[];window.__smokeOff=window.spi.agent.onEvent(e=>window.__smokeEvents.push({...e,receivedAt:Date.now()}))`)
   return app
 }
 async function fill(app, text) {
@@ -206,24 +207,24 @@ async function main() {
   await waitFor(() => app.eval(`document.querySelector('select[title="标题栏思考"]').value===${JSON.stringify(oldThinking)}&&document.querySelector('.tb-thinking').textContent===${JSON.stringify('思考：' + (oldThinking === 'off' ? '关闭（off）' : oldThinking))}`), 'restore thinking depth')
   pass('model and thinking selectors + textual title stay synchronized', selectors)
 
-  const failed = await app.eval(`(async()=>{const start=Date.now();try{await window.spi.openSession({cwd:${JSON.stringify(path.join(artifacts, 'missing'))}});return {unexpected:true}}catch(e){return {message:String(e),ms:Date.now()-start}}})()`)
-  assert.ok(failed.message?.includes('目录不存在'), JSON.stringify(failed))
+  const failed = await app.eval(`(async()=>{const start=Date.now();const result=await window.spi.agent.open(${JSON.stringify({agentBackendId:'pi',profileId:'default',cwd:path.join(artifacts,'missing')})});return {...result,ms:Date.now()-start}})()`)
+  assert.equal(failed.ok,false,JSON.stringify(failed))
   assert.ok(failed.ms < 2000)
   pass('missing cwd fails immediately', failed)
 
   await fill(app, '这是 sPi 客户端烟雾测试。仅用 bash 执行 printf SPI_TOOL_OUTPUT，然后只回复 SPI_SMOKE_OK。不要读写文件。')
   await waitFor(() => app.eval(`!!document.querySelector('.btn-send:not([disabled])')`), 'send enabled')
   await app.eval(`document.querySelector('.btn-send').click()`)
-  await waitFor(() => app.eval(`window.__smokeEvents.some(e=>e.event.type==='agent_start')`), 'agent start')
+  await waitFor(() => app.eval(`window.__smokeEvents.some(e=>e.change.type==='state'&&e.change.state.task?.status==='active')`), 'agent start')
   const activeSession = await app.eval(`document.querySelector('.session-tab.active').dataset.sessionId`)
-  await app.eval(`window.spi.setYolo(${JSON.stringify(activeSession)},true)`)
-  await waitFor(() => app.eval(`window.__smokeEvents.some(e=>e.event.type==='agent_settled')`), 'agent settled', 90000)
+  await H.setAutomation(app,activeSession,true)
+  await waitFor(() => app.eval(`window.__smokeEvents.some(e=>e.change.type==='state'&&e.change.state.task?.status==='settled')`), 'agent settled', 90000)
   const reply = await text(app, '.chat-messages')
   assert.ok(reply.includes('SPI_SMOKE_OK'), reply.slice(-1200))
   const output = await text(app, '.tool-output-text')
   assert.ok(output.includes('SPI_TOOL_OUTPUT'), output)
   assert.equal(await app.eval(`document.querySelectorAll('.msg.user').length`), 1, 'One click must send one prompt')
-  const sessionId = await app.eval(`window.__smokeEvents.find(e=>e.event.type==='agent_start').sessionId`)
+  const sessionId = await app.eval(`window.__smokeEvents.find(e=>e.change.type==='state'&&e.change.state.task?.status==='active').sessionId`)
   assert.ok((await text(app, '.tb-name')).startsWith('这是 sPi 客户端烟雾测试'), 'Title should show first-message summary rather than directory name')
   pass('one prompt → stream → bash output → answer → idle', { sessionId, output })
   const screenshot = await app.send('Page.captureScreenshot', { format: 'png' })
@@ -258,11 +259,13 @@ async function main() {
 
   const beforeModel = await app.eval(`document.querySelector('select[title="标题栏模型"]').value`)
   const afterModel = await app.eval(`(() => {const s=document.querySelector('select[title="标题栏模型"]');const opt=[...s.options].find(o=>o.value!==s.value&&o.textContent.includes('gemini'));if(!opt)throw Error('No Gemini test model');s.value=opt.value;s.dispatchEvent(new Event('change',{bubbles:true}));return opt.value})()`)
-  await waitFor(() => app.eval(`window.spi.getState(${JSON.stringify(sessionId)}).then(s=>(s.model.provider+'/'+s.model.id)===${JSON.stringify(afterModel)})`), 'model switched in pi')
-  const levels = await app.eval(`window.spi.getAvailableThinkingLevels(${JSON.stringify(sessionId)})`)
+  await waitFor(async () => (await H.snapshot(app,sessionId)).state.selectedModelKey===afterModel, 'model switched in Pi')
+  const switchedState = await H.snapshot(app,sessionId)
+  const levels = switchedState.state.options.find(option=>option.id==='thinking-level').choices.map(choice=>choice.id)
   await waitFor(() => app.eval(`JSON.stringify([...document.querySelectorAll('select[title="标题栏思考"] option')].map(o=>o.value))===${JSON.stringify(JSON.stringify(levels))}`), 'thinking level options reloaded')
-  const switchedState = await app.eval(`window.spi.getState(${JSON.stringify(sessionId)})`)
-  await waitFor(() => app.eval(`document.querySelector('.tb-model').textContent===${JSON.stringify('模型：' + switchedState.model.name)}`), 'title reflects selected model')
+  const selected = (await H.agent(app,'models',await H.target(app,sessionId))).find(model=>model.key===afterModel)
+  assert.ok(selected)
+  await waitFor(() => app.eval(`document.querySelector('.tb-model').textContent===${JSON.stringify('模型：' + selected.label)}`), 'title reflects selected model')
   pass('model switch matches real pi state + thinking levels', { beforeModel, afterModel, levels })
 
   await app.eval(`(() => {const canvas=document.createElement('canvas');canvas.width=100;canvas.height=100;canvas.getContext('2d').fillStyle='red';canvas.getContext('2d').fillRect(0,0,100,100);return new Promise(resolve=>canvas.toBlob(blob=>{const dt=new DataTransfer();dt.items.add(new File([blob],'smoke.png',{type:'image/png'}));document.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));resolve(true)}))})()`)
@@ -271,9 +274,9 @@ async function main() {
   assert.equal(await app.eval(`document.querySelectorAll('.image-preview').length`), 0)
   pass('image paste preview + remove (not model recognition)')
 
-  const layout = await app.eval('window.spi.loadLayout()')
-  assert.equal(layout.sessions.length, 2)
-  assert.ok(layout.sessions[0].sessionPath)
+  const layout = await H.layout(app)
+  assert.equal(layout.sessions.filter(entry=>entry.cwd===workspace).length, 2)
+  assert.ok(layout.sessions.some(entry=>entry.cwd===workspace&&entry.reference))
   assert.equal(app.errors.length, 0, JSON.stringify(app.errors))
   fs.writeFileSync(path.join(artifacts, 'layout-before-restart.json'), JSON.stringify(layout, null, 2))
   await stop(app)

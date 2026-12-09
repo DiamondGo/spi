@@ -93,7 +93,8 @@ module.exports = async function ({ app, waitFor, pass, artifacts }) {
         const row = document.createElement('div'); row.className = 'session-item'; row.dataset.sidebarFixture = 'true'; row.textContent = 'Recent layout fixture ' + i; list.append(row)
       }
       const pane = list.closest('.sidebar-section'), sidebar = document.querySelector('.sidebar'), toggle = document.querySelector('.sidebar-mode-toggle')
-      return { height: pane.getBoundingClientRect().height, available: sidebar.clientHeight - toggle.getBoundingClientRect().height, client: pane.clientHeight, scroll: pane.scrollHeight, inner: getComputedStyle(list).overflowY }
+      const picker = document.querySelector('.agent-backend-picker')
+      return { height: pane.getBoundingClientRect().height, available: sidebar.clientHeight - toggle.getBoundingClientRect().height - (picker?.getBoundingClientRect().height ?? 0), client: pane.clientHeight, scroll: pane.scrollHeight, inner: getComputedStyle(list).overflowY }
     })
     assert.ok(Math.abs(recent.height - recent.available) <= 1, JSON.stringify(recent))
     assert.ok(recent.scroll > recent.client); assert.equal(recent.inner, 'visible')

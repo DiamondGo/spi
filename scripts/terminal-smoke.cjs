@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const H = require('./agent-smoke-helpers.cjs')
 
 module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, workspace, descendants, hashes, before }) {
   const evaluate = expression => app.eval(expression)
-  const get = id => evaluate(`window.spi.getTerminal(${JSON.stringify(id)})`)
-  const state = () => evaluate('window.spi.getYoloState()')
-  const write = (info,text) => evaluate(`window.spi.writeTerminal(${JSON.stringify(info.sessionId)},${JSON.stringify(info.terminalId)},${JSON.stringify(text)})`)
+  const get = id => H.terminal(app,'get',id)
+  const write = (info,text) => H.terminalWrite(app,info,text)
   const output = (info, marker) => waitFor(async()=>{
     const s=await get(info.sessionId)
     if(!s)throw Error('Terminal closed while waiting for '+marker)
@@ -26,16 +26,16 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
     const info=await waitFor(async()=>await get(id),'PTY created')
     track(info.pid)
     await waitFor(()=>evaluate(`!!document.querySelector('.terminal-panel:not([hidden]) .xterm-helper-textarea')`),'xterm initialized')
-    return info
+    return await get(id)
   }
   let a,b,spaceSession
   try {
-    a=Object.keys((await state()).sessions)[0]
+    a=(await H.agent(app,'list'))[0].sessionId
     assert.equal(await evaluate(`document.querySelectorAll('.input-options select').length`),1)
     assert.equal(await evaluate(`document.querySelectorAll('.tb-details select').length`),2)
     assert.equal(await evaluate(`document.querySelectorAll('.tb-yolo input[role="switch"]').length`),1)
     assert.equal(await evaluate(`!!document.querySelector('.permissions,.permission-settings')`),false)
-    assert.equal((await state()).sessions[a].enabled,false)
+    assert.equal((await H.agent(app,'snapshot',await H.target(app,a))).automation.enabled,false)
     pass('composer has delivery/terminal controls; header has only model/thinking selectors and the YOLO switch')
 
     await fill(app,'SPI_TERMINAL_DRAFT_A')
@@ -78,7 +78,13 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
     assert.equal(await evaluate(`Array.from(document.querySelectorAll('.context-menu button')).find(b=>b.textContent==='复制').disabled`),false)
     await menu('复制')
     await waitFor(()=>evaluate(`navigator.clipboard.readText().then(text=>text.includes('SPI_ANSI_OK'))`),'copied selected terminal output')
-    await evaluate(`navigator.clipboard.writeText("printf 'SPI_CONTEXT_PASTE\\\\n'")`)
+    // Keep shell redraw deterministic before checking the pasted line. A long
+    // temporary workspace path can wrap the prompt and interleave ANSI redraws.
+    await write(first,"PS1='$ '; printf 'SPI_PASTE_READY\\n'\r")
+    await output(first,'SPI_PASTE_READY\r\n')
+    const pasted = "printf 'SPI_CONTEXT_PASTE\\n'"
+    await evaluate(`navigator.clipboard.writeText(${JSON.stringify(pasted)})`)
+    await waitFor(()=>evaluate(`navigator.clipboard.readText().then(text=>text===${JSON.stringify(pasted)})`),'terminal clipboard is ready to paste')
     await context();await menu('粘贴');await output(first,'SPI_CONTEXT_PASTE');await enter();await output(first,'SPI_CONTEXT_PASTE\r\n')
     await context();await menu('隐藏终端');await waitFor(()=>evaluate(`!document.querySelector('.terminal-panel:not([hidden])')`),'context menu hides terminal')
     await evaluate(`document.querySelector('.terminal-toggle').click()`)
@@ -125,17 +131,17 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
 
     const oldShell=process.env.SHELL
     const spaced=path.join(artifacts,'workspace with spaces');fs.mkdirSync(spaced)
-    spaceSession=(await evaluate(`window.spi.openSession({cwd:${JSON.stringify(spaced)}})`)).sessionId
-    const inSpace=await evaluate(`window.spi.openTerminal(${JSON.stringify(spaceSession)},80,8)`)
+    spaceSession=(await H.agent(app,'open',{agentBackendId:'pi',profileId:'default',cwd:spaced})).sessionId
+    let inSpace=await H.terminal(app,'open',spaceSession,{cols:80,rows:8})
     track(inSpace.pid)
-    await evaluate(`window.__terminalOff=window.spi.onTerminalEvent(e=>{if(e.type==='data'&&e.sessionId===${JSON.stringify(spaceSession)})window.spi.acknowledgeTerminal(e.sessionId,e.terminalId,e.seq)})`)
-    await evaluate(`window.spi.attachTerminal(${JSON.stringify(spaceSession)},${JSON.stringify(inSpace.terminalId)})`)
+    await evaluate(`window.__terminalOff=window.spi.agentTerminal.onEvent(e=>{if(e.type==='data'&&e.sessionId===${JSON.stringify(spaceSession)})window.spi.agentTerminal.acknowledge({target:{sessionId:e.sessionId,generation:e.generation},terminalId:e.terminalId,attachmentToken:e.attachmentToken,seq:e.seq})})`)
+    inSpace=await H.terminal(app,'attach',spaceSession,{terminalId:inSpace.terminalId})
     await write(inSpace,`printf 'SPI_SPACE:%s\\n' "$PWD"\r`)
     await output(inSpace,'SPI_SPACE:'+spaced+'\r\n')
     if(oldShell&&fs.existsSync(oldShell))assert.equal(inSpace.shell,oldShell)
-    await evaluate(`window.spi.closeTerminal(${JSON.stringify(spaceSession)},${JSON.stringify(inSpace.terminalId)})`)
+    await H.terminal(app,'close',spaceSession,{terminalId:inSpace.terminalId})
     await gone(inSpace.pid)
-    await evaluate(`window.__terminalOff();window.spi.closeSession(${JSON.stringify(spaceSession)})`)
+    await evaluate(`window.__terminalOff()`);await H.agent(app,'close',await H.target(app,spaceSession))
     spaceSession=undefined
     pass('cwd containing spaces is passed directly, not interpolated into a shell command')
 
@@ -143,7 +149,7 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
     await output(first,'SPI_A_STATE_SET\r\n')
     await write(first,"(sleep 1; printf 'SPI_A_BACKGROUND\\n') &\r")
     await evaluate(`document.querySelector('.btn-new').click()`)
-    await waitFor(()=>evaluate(`document.querySelectorAll('.session-tab').length===2`),'second pi session')
+    await waitFor(()=>evaluate(`document.querySelectorAll(${JSON.stringify(H.liveTabs)}).length===2`),'second pi session')
     b=await evaluate(`document.querySelector('.session-tab.active').dataset.sessionId`)
     assert.notEqual(a,b)
     assert.equal(await evaluate(`document.querySelectorAll('.terminal-panel:not([hidden])').length`),0)
@@ -183,14 +189,14 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
     assert.equal(await evaluate(`document.querySelectorAll('.terminal-panel:not([hidden])').length`),0)
     const replacement=await open(a)
     assert.notEqual(replacement.terminalId,first.terminalId)
-    await evaluate(`window.spi.closeTerminal(${JSON.stringify(a)},${JSON.stringify(first.terminalId)})`)
+    await H.terminal(app,'close',a,{terminalId:first.terminalId})
     assert.equal((await get(a)).terminalId,replacement.terminalId)
     await write(replacement,"printf 'SPI_FRESH:%s\\n' \"${SPI_TAB_STATE-unset}\"\r")
     await output(replacement,'SPI_FRESH:unset\r\n')
     pass('shell exit automatically restores chat/input-only UI; reopening is fresh and stale close is harmless')
 
     await evaluate(`document.querySelector('.session-tab[data-session-id="${a}"] .session-tab-close').click()`)
-    await waitFor(()=>evaluate(`document.querySelectorAll('.session-tab').length===1`),'close session A')
+    await waitFor(()=>evaluate(`document.querySelectorAll(${JSON.stringify(H.liveTabs)}).length===1`),'close session A')
     await gone(replacement.pid)
     assert.equal(await evaluate(`document.querySelector('.session-tab.active').dataset.sessionId`),b)
     assert.ok(await evaluate(`!!document.querySelector('.input-bar textarea')`))
@@ -210,11 +216,11 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
   }catch(error){
     if(!app.exited){
       try{await capture('terminal-failure')}catch{}
-      try{fs.writeFileSync(path.join(artifacts,'terminal-failure.json'),JSON.stringify(await evaluate(`(async()=>({body:document.body.innerText,terminals:await Promise.all(Object.keys((await window.spi.getYoloState()).sessions).map(id=>window.spi.getTerminal(id)))}))()`),null,2))}catch{}
+      try{const rows=await H.agent(app,'list');fs.writeFileSync(path.join(artifacts,'terminal-failure.json'),JSON.stringify({body:await evaluate('document.body.innerText'),terminals:await Promise.all(rows.map(row=>H.terminal(app,'get',row.sessionId)))},null,2))}catch{}
     }
     throw error
   }finally{
-    if(spaceSession&&!app.exited){try{await evaluate(`window.spi.closeSession(${JSON.stringify(spaceSession)})`)}catch{}}
+    if(spaceSession&&!app.exited){try{await H.agent(app,'close',await H.target(app,spaceSession))}catch{}}
     await stop(app)
     for(const pid of owned.keys())if(alive(pid)){try{process.kill(pid,'SIGKILL')}catch{}}
   }

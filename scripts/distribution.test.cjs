@@ -13,6 +13,9 @@ async function check(name,fn){await fn();checks++;console.log('PASS',name)}
 function digest(file){return fs.existsSync(file)?crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'):null}
 const actualSettings=path.join(os.homedir(),'.pi/agent/settings.json'), before=digest(actualSettings)
 ;(async()=>{
+  const skipReason=process.platform!=='linux'?'installed-package checks require Linux'
+    : !fs.existsSync(path.join(release,'release-manifest.json'))?'prebuilt release manifest missing; run npm run dist first':null
+  if(skipReason&&process.env.SPI_REQUIRE_RELEASE==='1')throw Error('RESULT FAIL: '+skipReason)
   await run(process.execPath,[path.join(__dirname,'distribution.cjs'),'prepare'],{},root)
   const configured=require('./distribution.cjs').config(), generated=JSON.parse(fs.readFileSync(path.join(root,'dist/npm-package/package.json')))
   assert.equal(generated.name,configured.packageName)
@@ -32,7 +35,7 @@ const actualSettings=path.join(os.homedir(),'.pi/agent/settings.json'), before=d
     const privacy=require('./privacy.cjs');assert.throws(()=>privacy.scanBuffer(Buffer.from('ghp_'+'x'.repeat(36)),'synthetic'))
     assert.throws(()=>privacy.scanBuffer(Buffer.from(os.homedir()+'/private'),'synthetic'))
   })
-  if(process.platform!=='linux'||!fs.existsSync(path.join(release,'release-manifest.json'))){console.log('SKIP real Pi/install bootstrap: Linux prebuilt release required');console.log('RESULT PASS',checks,tmp);return}
+  if(skipReason){console.log(`RESULT SKIPPED: ${skipReason} (${checks} preliminary checks passed)`);return}
   const pkg=JSON.parse(fs.readFileSync(path.join(root,'dist/npm-package/package.json'))), tarball=path.join(tmp,pack.filename)
   const home=path.join(tmp,'home'), agent=path.join(tmp,'agent'), bin=path.join(tmp,'user-bin'), install=path.join(tmp,'installed desktop')
   for(const dir of [home,agent,bin])fs.mkdirSync(dir,{recursive:true})
@@ -63,10 +66,15 @@ const actualSettings=path.join(os.homedir(),'.pi/agent/settings.json'), before=d
       assert.ok(requests.some(n=>n.endsWith('.tar.gz')))
       assert.ok(JSON.parse(fs.readFileSync(path.join(agent,'settings.json'))).packages.includes('npm:'+pkg.name))
     })
-    await check('installed Electron-backed CLI can reinstall and its extracted GUI/native PTY really run',async()=>{
+    await check('installed Electron-backed CLI can reinstall and its extracted GUI, native PTY and real Pi loopback run',async()=>{
       await run(path.join(bin,'spi'),['install','--version',pkg.version],env)
       const current=JSON.parse(fs.readFileSync(path.join(install,'current.json')))
-      await run(process.execPath,[path.join(__dirname,'portable-smoke.cjs'),path.join(install,current.directory,current.entry)],env)
+      const executable=path.join(install,current.directory,current.entry)
+      const artifacts=require('./phase8-artifacts.cjs').verifyArtifacts(path.join(path.dirname(executable),'resources'))
+      fs.writeFileSync(path.join(tmp,'installed-artifacts.json'),JSON.stringify(artifacts,null,2)+'\n')
+      const smoke=await run(process.execPath,[path.join(__dirname,'portable-smoke.cjs'),executable,'--loopback-model'],{...env,SPI_TEST_PI_PATH:pi})
+      fs.writeFileSync(path.join(tmp,'installed-smoke.log'),smoke)
+      assert.match(smoke,/PASS installed packaged Core\/preload completes exactly one real Pi loopback model request/)
     })
     await check('Pi loads manual commands without automatically launching another GUI',async()=>{
       await new Promise((resolve,reject)=>{

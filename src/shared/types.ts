@@ -170,17 +170,12 @@ export interface RemoteWindowInfo { hostId: string; hostName: string; state: Rem
 
 // 渲染进程可调用的 API（preload 暴露）
 export interface IpcApi {
+  agentState: import('./agent/bootstrap').AgentStateLocalApi
+  agentTerminal: import('./agent/terminal').AgentTerminalLocalApi
+  agent: import('./agent/api').AgentLocalApi
   getLaunchRequest(): Promise<{ id: string; cwd: string } | null>
   acknowledgeLaunchRequest(id: string): Promise<void>
   onLaunchDirectory(cb: () => void): () => void
-  openTerminal(sessionId: string, cols: number, rows: number): Promise<TerminalInfo>
-  attachTerminal(sessionId: string, terminalId: string): Promise<TerminalSnapshot>
-  getTerminal(sessionId: string): Promise<TerminalSnapshot | null>
-  writeTerminal(sessionId: string, terminalId: string, data: string): void
-  resizeTerminal(sessionId: string, terminalId: string, cols: number, rows: number): void
-  acknowledgeTerminal(sessionId: string, terminalId: string, seq: number): void
-  closeTerminal(sessionId: string, terminalId: string): Promise<void>
-  onTerminalEvent(cb: (event: TerminalEvent) => void): () => void
   getAppSettings(): Promise<AppSettings>
   updateAppSettings(patch: Partial<AppSettings>): Promise<AppSettings>
   quitApp(): Promise<boolean>
@@ -190,9 +185,6 @@ export interface IpcApi {
   restartForUpdate(): Promise<boolean>
   onAppUpdateChanged(cb: (state: AppUpdateState) => void): () => void
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
-  getYoloState(): Promise<YoloSnapshot>
-  setYolo(id: string, enabled: boolean): Promise<void>
-  onYoloChanged(cb: (state: YoloSnapshot) => void): () => void
   getHome(): Promise<string>
   findPi(): Promise<string | null>
   setPiPath(p: string): Promise<void>
@@ -200,55 +192,18 @@ export interface IpcApi {
   setNodePath(path: string | null): Promise<void>
   chooseNodePath(): Promise<string | null>
   listDirs(path: string): Promise<string[]>
-  scanSessions(cwd: string): Promise<SessionMeta[]>
-  scanRecent(limit?: number): Promise<SessionMeta[]>
-  renameSession(target: SessionTarget, name: string): Promise<void>
-  generateSessionName(sessionId: string, language: AppLanguage): Promise<string>
-  deleteSession(target: SessionTarget): Promise<void>
-  onSessionsChanged(cb: (change: SessionCatalogChange) => void): () => void
-  getPinned(): Promise<string[]>
-  togglePin(p: string): Promise<string[]>
-  loadLayout(): Promise<LayoutState>
-  saveLayout(s: LayoutState): Promise<void>
   listFiles(path: string): Promise<Array<{ name: string; isDir: boolean }>>
-  getCommands(sessionId: string): Promise<Array<{ name: string; description?: string; source: string }>>
-  openSession(opts: { cwd: string; sessionPath?: string }): Promise<{ sessionId: string; state: PiState }>
-  closeSession(sessionId: string): Promise<void>
-  checkSession(sessionId: string): Promise<SessionHealth>
-  recoverSession(sessionId: string): Promise<SessionRecoveryResult>
-  sendPrompt(sessionId: string, text: string, mode: 'normal' | 'steer' | 'followUp', images?: ImageRef[]): Promise<void>
-  submitMessage(sessionId: string, message: MessageSubmission): Promise<{ id: string }>
-  getPendingMessages(sessionId: string): Promise<PendingMessagesSnapshot>
-  editPendingMessage(sessionId: string, id: string, revision: number): Promise<void>
-  updatePendingMessage(sessionId: string, id: string, revision: number, text: string, images: ImageRef[]): Promise<void>
-  finishEditingMessage(sessionId: string, id: string, revision: number): Promise<void>
-  cancelPendingMessage(sessionId: string, id: string, revision: number): Promise<void>
-  resumePendingMessages(sessionId: string): Promise<void>
-  abortSession(sessionId: string): Promise<PiQueue>
-  getState(sessionId: string): Promise<PiState>
-  getMessages(sessionId: string): Promise<unknown[]>
-  getContextUsage(sessionId: string): Promise<ContextUsage | null>
-  compactSession(sessionId: string, instructions?: string): Promise<void>
-  answerExtensionUi(sessionId: string, id: string, payload: { value?: string; confirmed?: boolean; cancelled?: boolean }): Promise<void>
-  getAvailableModels(sessionId: string): Promise<PiModel[]>
-  getAvailableThinkingLevels(sessionId: string): Promise<string[]>
-  setModel(sessionId: string, provider: string, modelId: string): Promise<void>
-  setThinkingLevel(sessionId: string, level: string): Promise<void>
-  onPiEvent(cb: (e: PiEventPayload) => void): () => void
-  onSessionClosed(cb: (sessionId: string) => void): () => void
-  getPendingDialogs(sessionId: string): Promise<PiRecord[]>
   getRemoteStatus(): Promise<RemoteStatusSnapshot>
   checkRemoteAccount(): Promise<RemoteAccountStatus>
   checkRemoteStorage(): Promise<string | null>
   setRemoteHostEnabled(enabled: boolean): Promise<RemoteStatusSnapshot>
   createPairingCode(ttlMs?: number): Promise<{ code: string; expiresAt: number }>
   getPairingCode(): Promise<{ code: string; expiresAt: number } | null>
-  listLiveSessions(): Promise<Array<{ sessionId: string; cwd: string }>>
   cancelPairingCode(): Promise<void>
   revokeRemoteDevice(deviceId: string): Promise<void>
   pairRemoteHost(code: string): Promise<RemoteHostEntry>
   connectRemoteHost(hostId: string): Promise<void>
-  forgetRemoteHost(hostId: string): Promise<void>
+  forgetRemoteHost(hostId: string): Promise<import('./agent/bootstrap').AgentForgetResult | undefined>
   onRemoteStatusChanged(cb: (status: RemoteStatusSnapshot) => void): () => void
   /** Null in a local window; the connected host in a remote window. */
   getRemoteWindow(): Promise<RemoteWindowInfo | null>

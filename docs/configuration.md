@@ -1,5 +1,24 @@
 # Configuration and privacy / 配置与隐私
 
+## 当前 M3 开发分支 / Current M3 source (user-accepted, not released)
+
+The formal source entry now uses the standard Agent GUI, new state coordinator and remote v3. **Pi is still the only production backend** (`pi` / profile `default`); the abstractions and synthetic backends are not a plugin loader. These source changes do not upgrade an installed release. See the [M3 interface/evidence audit](history/m3-interface-audit.md) and [technical verification](history/m3-step8-verification.md).
+
+| 用户数据 / Data | 当前职责 / Current ownership |
+|---|---|
+| `spi-agent-state.json`（schema 1） | 本机 `local.layout` / `local.pinned`，以及 client 的 `remote[hostId].layout`；reference 为 backend/profile/opaque locator，不持久化 runtime ID、generation、可执行路径或凭据 |
+| `spi-agent-state.legacy-<uuid>.json` | 一次迁移的规范化布局/置顶及来源摘要备份，不是认证文件或完整旧配置副本 |
+| `spi-config.json` | Pi/Node 路径选择仍在本机保存；旧 `layout` / `pinned` 仅用于一次导入，之后不双写、不写穿 |
+| `spi-remote-hosts.json` | 仍保存配对 host 元数据；pair/connect/forget 只原子修改相关 host 记录，保留旧 `layouts` 的原值或缺席及未知键；新布局不写这里 |
+| `spi-settings.json` / `spi-window.json` | 每台电脑自己的外观/语言/退出确认与窗口几何；远程窗口不修改 host 的这类设置 |
+| Pi 认证/模型/会话 | 继续归 Pi 管理；sPi 的新状态不复制秘密、provider 配置或 transcript |
+
+初始化只通过 coordinator 完成：有效旧源仅导入一次；旧源损坏/不可读时显示全部问题，必须在本机主窗口显式选择跳过，关闭提示不等于授权。新文件损坏、未完成初始化或 schema 更新时拒绝覆盖，不静默重置；读/初始化/一次恢复完成前普通 autosave 不写。之后旧源变更只提示，不自动重导入或合并。
+
+草稿、附件、Outbox、发送 nonce、YOLO/无保护知情确认、终端 attachment token 与审批完成摘要均为内存态，不承诺退出/崩溃后恢复。不确定交付不自动重发。忘记配对先提交配对删除；若新布局状态不可用，只提示清理跳过，不把已删除配对假报成完整失败。
+
+**“旧字段不写穿”不等于“所有旧文件完全只读”**：Pi/Node 选择、配对元数据、外观/窗口文件仍有各自明确 writer。当前用户数据迁移只在隔离测试中验证，本轮不读取/迁移用户真实配置。
+
 ## Node.js runtime / 运行环境
 
 0.1.4 adds **Settings → Node.js runtime**: optional absolute executable path, Browse/Save/Clear to automatic. It is validated before atomic private saving as `nodePath` in sPi's own `spi-config.json`; Pi/model/auth/shell configuration and the global PATH are unchanged. It applies to new/reopened sessions without restarting existing ones. Invalid saved paths fail explicitly. [Automatic detection, probes and launcher semantics](runtime-node.md).
@@ -45,7 +64,7 @@ The previous sPi permission modes and rule editor are removed in source. Existin
 
 ## Remote access and GitHub CLI / 远程访问与 gh（0.2.0 起）
 
-Remote access is implemented in the source tree but not part of any release. It **depends on the GitHub CLI (`gh`) signed in to the same GitHub account on both machines**, because Dev Tunnels rejects GitHub tokens from third-party OAuth Apps. sPi reads `gh auth token` on demand, keeps it in memory only, never writes it to its own files/logs, and sends it only to the Dev Tunnels service. Local use never requires `gh`. Pairing keys and paired devices are stored in `spi-remote-identity.json` (encrypted with the OS credential store), `spi-remote-host.json` and `spi-remote-hosts.json` in sPi's userData. [Details, usage, risks and setup](remote-access.md).
+Remote access originally shipped in 0.2.0; the current M3 Agent/v3 cutover is source-only, not a new release. It **depends on the GitHub CLI (`gh`) signed in to the same GitHub account on both machines**, because Dev Tunnels rejects GitHub tokens from third-party OAuth Apps. sPi reads `gh auth token` on demand, keeps it in memory only, never writes it to its own files/logs, and sends it only to the Dev Tunnels service. Local use never requires `gh`. Pairing keys and paired devices are stored in `spi-remote-identity.json` (encrypted with the OS credential store), `spi-remote-host.json` and `spi-remote-hosts.json` in sPi's userData. [Details, usage, risks and setup](remote-access.md).
 
 远程访问从 0.2.0 起提供。它依赖 `gh`：两台机器都要安装并登录同一个 GitHub 账号。sPi 只在内存中临时使用 `gh auth token`，不落盘、不写日志，只发给 Dev Tunnels 服务；本地使用不需要 gh。配对密钥和设备列表保存在 sPi 用户数据目录下的 `spi-remote-identity.json`（用系统凭据存储加密）、`spi-remote-host.json` 和 `spi-remote-hosts.json` 中。
 

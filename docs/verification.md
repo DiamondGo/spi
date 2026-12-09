@@ -1,5 +1,9 @@
 # Distribution verification / 分发验收
 
+## 当前 M3 开发分支：技术回归，不是发布
+
+当前标准 GUI/新持久层/v3 的接口、权限和最终写入/发送边界见 [M3 审计](history/m3-interface-audit.md)，历史技术收口及评审修正见 [Step 8 验证记录](history/m3-step8-verification.md)。M3 已获 [用户验收](history/m3-user-acceptance.md)、未作为新版本发布；本轮仅在 Linux x64 私有显示/临时配置中验证真实 Pi + 确定性 loopback 模型/v3 和本地 Linux dir 包，不继承下面历史发布的其它平台、公开安装或 live Dev Tunnels 验收。旧 release/npm/registry latest 的文字只记录当时状态，本轮不重新查询或发布它们。
+
 ## 0.3.8: GitHub and npm public; pinned installation verified
 
 - [GitHub v0.3.8](https://github.com/DiamondGo/spi/releases/tag/v0.3.8) is stable/non-draft from immutable `4ab6c50` (feature) + `e1359fe` (prepare). [Native release run](https://github.com/DiamondGo/spi/actions/runs/44941792604) passed. All 11 public assets were anonymously downloaded and verified: the 10 hashed assets match `SHA256SUMS` exactly, and the four-target manifest binds version 0.3.8 with `no-build-dependencies` security inventories (1143 scripts scanned per target, forbidden build modules absent, ASAR/installer content hashes bound) on every target.

@@ -143,6 +143,8 @@ jobs:
         run: node scripts/install-native-smoke.cjs
       - name: Full isolated Pi installation checks (Linux x64)
         if: matrix.target == 'linux-x64'
+        env:
+          SPI_REQUIRE_RELEASE: '1'
         run: npm run test:distribution
       - name: Inspect light npm contents
         run: npm pack ./dist/npm-package --dry-run --ignore-scripts

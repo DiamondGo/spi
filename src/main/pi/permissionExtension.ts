@@ -25,12 +25,13 @@ function titleError(error: unknown): SessionNameErrorCode {
 }
 
 type Context = {
+  mode?: string
   cwd: string
   hasUI: boolean
   signal?: AbortSignal
   model?: { reasoning?: boolean; maxTokens?: number }
   isIdle?(): boolean
-  sessionManager?: { getBranch(): Array<{ type: string; summary?: string; message?: { role: string; content?: unknown } }> }
+  sessionManager?: { getSessionFile?(): string | undefined; getBranch(): Array<{ type: string; summary?: string; message?: { role: string; content?: unknown } }> }
   modelRegistry?: {
     streamSimple?(model: unknown, context: unknown, options: Record<string, unknown>): { result(): Promise<TitleResponse> }
     complete?(model: unknown, context: unknown, options: Record<string, unknown>): Promise<TitleResponse>
@@ -48,6 +49,9 @@ type Api = {
 export default function permissionExtension(pi: Api): void {
   const token = process.env.SPI_PERMISSION_TOKEN
   if (!token) throw new Error('sPi permission bridge token missing')
+  // The bridge itself proves this is Pi, even when the runtime shape was unsupported.
+  const protocol = (globalThis as unknown as Record<symbol, { current?(manager?: object): string | undefined; bindRpc?(manager: object): void; detachPreload?(): void } | undefined>)[Symbol.for('spi.pi-context-protocol.v1')]
+  protocol?.detachPreload?.()
   const ready = 'spi-permission-ready:' + token
   const prefix = 'spi-permission:' + token + ':'
   async function approve(cwd: string, tool: string, input: Record<string, unknown>, ctx: Context): Promise<boolean> {
@@ -71,7 +75,24 @@ export default function permissionExtension(pi: Api): void {
     }
     return undefined
   })
-  pi.on('session_start', (_event, ctx) => ctx.ui.notify(ready, 'info'))
+  // Host acknowledgement precedes SDK teardown/new-file setup, not merely its later RPC receipt.
+  const beforeContext = async (event: { targetSessionFile?: string }, ctx: Context) => {
+    if (!ctx.hasUI || ctx.signal?.aborted) return { cancel: true }
+    try {
+      const operationId = protocol?.current?.(ctx.sessionManager)
+      if (!operationId) { ctx.ui.notify('sPi: native context completion protocol unavailable; session change cancelled', 'warning'); return { cancel: true } }
+      const answer = await ctx.ui.select('spi-session-boundary:' + token + ':' + JSON.stringify({ cwd: ctx.cwd, target: event.targetSessionFile, operationId }), ['allow', 'deny'], { signal: ctx.signal })
+      if (answer !== 'allow' || ctx.signal?.aborted) return { cancel: true }
+    } catch { return { cancel: true } }
+    return undefined
+  }
+  pi.on('session_before_switch', beforeContext)
+  pi.on('session_before_fork', beforeContext)
+  pi.on('session_start', (event, ctx) => {
+    if (ctx.mode === 'rpc' && ctx.sessionManager) protocol?.bindRpc?.(ctx.sessionManager)
+    ctx.ui.notify('spi-session-current:' + token + ':' + JSON.stringify({ cwd: ctx.cwd, file: ctx.sessionManager?.getSessionFile?.(), reason: event.reason }), 'info')
+    ctx.ui.notify(ready, 'info')
+  })
   const controllers = new Set<AbortController>()
   pi.on('session_shutdown', () => { for (const controller of controllers) controller.abort(); controllers.clear() })
   pi.registerCommand?.('spi-session-title-bridge', {

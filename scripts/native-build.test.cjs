@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process')
-const {macBuildEnv}=require('./native-build-env.cjs'),{keepPty,stripMacDebug,copyRuntime}=require('./distribution.cjs'),privacy=require('./privacy.cjs')
+const {macBuildEnv}=require('./native-build-env.cjs'),{keepPty,stripMacDebug,copyRuntime,assertRuntimeResources}=require('./distribution.cjs'),privacy=require('./privacy.cjs')
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spi-native-build-test-'));let count=0
 function check(name,fn){fn();console.log('PASS',name);count++}
 function write(root,name,data='fixture'){const f=path.join(root,name);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,data)}
@@ -72,6 +72,10 @@ try{
   check('privacy still rejects a home path in native binaries and identifies the relative location only',()=>{
     const dir=path.join(tmp,'scan');write(dir,'node_modules/node-pty/build/Release/pty.node',os.homedir()+'/hidden.cc')
     assert.throws(()=>privacy.scanTree(dir,{binary:true}),error=>error.message.includes('local-home-path')&&error.message.includes(path.join('node_modules/node-pty/build/Release/pty.node'))&&!error.message.includes(os.homedir()))
+  })
+  check('packaging copies and validates both standalone Pi resources on each platform layout',()=>{
+    const yaml=fs.readFileSync(path.join(__dirname,'../electron-builder.yml'),'utf8');assert.match(yaml,/from: out\/main\/piContextProtocol\.js\s+to: spi-pi-context-protocol\.mjs/)
+    for(const mac of [false,true]){const dir=path.join(tmp,mac?'mac-resources':'resources'),entry=path.join(tmp,mac?'MacOS/sPi':'spi');write(tmp,path.relative(tmp,entry));write(dir,'spi-permission-extension.mjs');assert.throws(()=>assertRuntimeResources(dir,entry),/spi-pi-context-protocol/);write(dir,'spi-pi-context-protocol.mjs');assert.doesNotThrow(()=>assertRuntimeResources(dir,entry))}
   })
   console.log('RESULT PASS',count,'native build checks')
 }finally{fs.rmSync(tmp,{recursive:true,force:true})}

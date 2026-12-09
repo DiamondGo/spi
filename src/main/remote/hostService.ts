@@ -2,26 +2,25 @@
 // connection may mutate host state (including terminals and YOLO); others are read-only.
 // Pairing and the controller role are explicit, revocable and visible.
 import { join } from 'path'
+import { randomUUID } from 'crypto'
+import type { PreparedHostProtocol, HostProtocolConnection } from './hostProtocol'
 import type { KeyPair } from './noise'
 import { serverHandshake } from './secure'
 import { RpcPeer } from './rpc'
 import { PairingOffer, encodePairingCode, fromBase64, keyFingerprint, toBase64 } from './pairing'
-import { PeerOutbox, PROTOCOL_VERSION, READ_ONLY_REMOTE_CALLS, SESSION_SCOPED_CHANNELS } from './protocol'
 import type { RemoteBackend } from './backend'
 import type { HostTunnelRecord } from './devTunnels'
 import type { ByteStream, Listener, Transport } from './transport'
 import { readJson, writeJsonAtomic } from './stateFile'
 import type { RemoteHostSnapshot, RemoteHostState } from '../../shared/types'
 
-export interface RemoteCaller { kind: 'remote'; deviceId: string; owner: string }
+export interface RemoteCaller { kind: 'remote'; deviceId: string; owner: string; connectionId?: string; deviceOwner?: string }
 
 export interface HostDependencies {
   dataDir: string
   backend: RemoteBackend
   identity(): KeyPair
   hostName(): string
-  invoke(channel: string, caller: RemoteCaller, args: unknown[]): unknown
-  send(channel: string, caller: RemoteCaller, args: unknown[]): void
   /** The device's terminals may be closed: it left intentionally, was revoked, or stayed away too long. */
   ownerGone(owner: string): void
   changed(): void
@@ -30,7 +29,7 @@ export interface HostDependencies {
 
 interface DeviceRecord { key: string; name: string; pairedAt: number; lastSeenAt?: number }
 interface HostConfig { version: 1; enabled: boolean; tunnel?: HostTunnelRecord; devices: DeviceRecord[] }
-interface PeerInfo { deviceId: string; caller: RemoteCaller; outbox: PeerOutbox; sessions: Set<string>; ready: boolean }
+interface PeerInfo { deviceId: string; caller: RemoteCaller; ready: boolean; helloCompleted?: boolean; roleVersion: number; protocol?: HostProtocolConnection }
 
 const OWNER_GRACE_MS = 2 * 60_000
 const RETRY_MIN_MS = 15_000
@@ -57,7 +56,7 @@ export class RemoteHostService {
   private generation = 0
   private readonly file: string
 
-  constructor(private readonly deps: HostDependencies) {
+  constructor(private readonly deps: HostDependencies, private readonly protocol: PreparedHostProtocol) {
     this.file = join(deps.dataDir, 'spi-remote-host.json')
     const saved = readJson(this.file) as Partial<HostConfig> | null
     const devices = Array.isArray(saved?.devices) ? saved!.devices.filter(d => d && typeof d.key === 'string' && fromBase64(d.key).length === 32) : []
@@ -111,24 +110,11 @@ export class RemoteHostService {
     this.config.devices = this.config.devices.filter(d => keyFingerprint(fromBase64(d.key)) !== deviceId)
     if (this.config.devices.length === before) throw new Error('Device not found')
     this.save()
+    for (const info of this.peers.values()) if (info.deviceId === deviceId) info.protocol?.close()
     this.electController()
     for (const [peer, info] of this.peers) if (info.deviceId === deviceId) void peer.close('device revoked')
     this.releaseOwner('remote:' + deviceId)
     this.deps.changed()
-  }
-
-  /** Host-data events: every connected device, except pi events for sessions it never opened. */
-  broadcast(channel: string, payload: unknown): void {
-    const sessionId = channel === 'pi:event' ? (payload as { sessionId?: unknown })?.sessionId : undefined
-    for (const info of this.peers.values()) {
-      if (typeof sessionId === 'string' && !info.sessions.has(sessionId)) continue
-      if (channel === 'session:closed' && typeof payload === 'string') info.sessions.delete(payload)
-      info.outbox.emit(channel, payload)
-    }
-  }
-
-  sendToOwner(owner: string, channel: string, payload: unknown): void {
-    for (const info of this.peers.values()) if (info.caller.owner === owner) info.outbox.emit(channel, payload)
   }
 
   async stop(): Promise<void> {
@@ -196,7 +182,7 @@ export class RemoteHostService {
   private async accept(stream: ByteStream): Promise<void> {
     const generation = this.generation
     const offer = this.offer
-    let claimed = false
+    let claimed = false, provisional = false
     let channel
     try {
       ({ channel } = await serverHandshake(stream, {
@@ -211,7 +197,7 @@ export class RemoteHostService {
         onPaired: key => {
           offer?.consume()
           if (this.offer === offer) { this.offer = null; this.offerCode = null }
-          if (!this.device(key)) this.config.devices.push({ key: toBase64(key), name: 'Unnamed device', pairedAt: Date.now() })
+          if (!this.device(key)) { this.config.devices.push({ key: toBase64(key), name: 'Unnamed device', pairedAt: Date.now() }); provisional = true }
           this.save()
         }
       }))
@@ -219,58 +205,59 @@ export class RemoteHostService {
       this.deps.log?.('remote handshake rejected: ' + (error instanceof Error ? error.message : String(error)))
       return
     } finally { if (claimed) offer?.release() }
-    if (generation !== this.generation || !this.listener) { await channel.close('host stopped'); return }
+    const paired = channel
+    // A new pairing is kept only once hello proves a compatible client that will save its side too;
+    // an incompatible client disconnects after its refused hello, which drops the record.
+    const forgetProvisional = () => {
+      if (!provisional) return
+      provisional = false
+      const encoded = toBase64(paired.peerKey), before = this.config.devices.length
+      this.config.devices = this.config.devices.filter(d => d.key !== encoded)
+      if (this.config.devices.length !== before) { this.save(); this.deps.changed() }
+    }
+    if (generation !== this.generation || !this.listener) { forgetProvisional(); await channel.close('host stopped'); return }
     const deviceId = keyFingerprint(channel.peerKey)
-    const caller: RemoteCaller = { kind: 'remote', deviceId, owner: 'remote:' + deviceId }
+    const connectionId = randomUUID()
+    const caller: RemoteCaller = { kind: 'remote', deviceId, owner: 'remote-connection:' + connectionId, connectionId, deviceOwner: 'remote:' + deviceId }
     let info: PeerInfo
     const peer: RpcPeer = new RpcPeer(channel, {
       'remote.hello': params => {
         if (generation !== this.generation || !this.listener) throw new Error('Remote host is stopping')
-        if ((params as { protocol?: unknown })?.protocol !== PROTOCOL_VERSION) throw new Error('The host runs an incompatible sPi version; update both computers')
-        info.ready = true
+        if ((params as { protocol?: unknown })?.protocol !== this.protocol.version) throw new Error('The host runs an incompatible sPi version; update both computers')
+        if ((!this.device(channel.peerKey) || info.helloCompleted || !params || typeof params !== 'object' || Object.keys(params).some(k => !['protocol', 'deviceName'].includes(k)))) throw new Error('Invalid remote hello')
+        info.helloCompleted = true; info.ready = true; provisional = false
         this.electController()
         const record = this.device(channel.peerKey)
         if (record) { record.name = sanitizeName((params as { deviceName?: unknown })?.deviceName); record.lastSeenAt = Date.now(); this.save() }
         this.deps.changed()
-        return { protocol: PROTOCOL_VERSION, hostName: this.deps.hostName(), deviceId, access: this.controller === peer ? 'control' : 'read-only' }
+        return { protocol: this.protocol.version, hostName: this.deps.hostName(), deviceId, access: this.controller === peer ? 'control' : 'read-only', ...info.protocol?.hello() }
       },
       'remote.bye': () => {
-        if (this.controller === peer) this.releaseOwner(caller.owner)
+        if (!info.ready) return true
+        info.protocol?.close()
+        if (this.controller === peer && ![...this.peers.values()].some(p => p !== info && p.ready && p.deviceId === deviceId)) this.releaseOwner(caller.deviceOwner ?? caller.owner)
         info.ready = false; this.electController(); return true
       },
-      'ipc.invoke': async params => {
-        const { channel: name, args } = (params ?? {}) as { channel?: unknown; args?: unknown }
-        if (typeof name !== 'string' || !Array.isArray(args) || args.length > 8) throw new Error('Invalid remote call')
-        if (!this.device(channel.peerKey)) throw new Error('This device is no longer paired')
-        if (!info.ready || generation !== this.generation || !this.listener) throw new Error('Remote connection is not initialized')
-        if (this.controller !== peer && !READ_ONLY_REMOTE_CALLS.has(name)) throw new Error('This remote connection is read-only; another device has control')
-        if (SESSION_SCOPED_CHANNELS.has(name) && typeof args[0] === 'string') info.sessions.add(args[0])
-        const result = await this.deps.invoke(name, caller, args)
-        if (name === 'sessions:live' && Array.isArray(result)) for (const session of result) {
-          const id = (session as { sessionId?: unknown })?.sessionId
-          if (typeof id === 'string') info.sessions.add(id)
-        }
-        if (name === 'session:open') { const id = (result as { sessionId?: unknown })?.sessionId; if (typeof id === 'string') info.sessions.add(id) }
-        return result
-      }
+      'ipc.invoke': params => info.protocol!.invoke(params)
     })
-    info = { deviceId, caller, ready: false, sessions: new Set(), outbox: new PeerOutbox(peer, () => void peer.close('connection too slow')) }
-    peer.onEvent((name, data) => {
-      // Viewers cannot emit terminal input/resize/ack or future fire-and-forget writes.
-      if (name !== 'ipc.send' || !info.ready || generation !== this.generation || !this.listener || this.controller !== peer || !this.device(channel.peerKey)) return
-      const { channel: target, args } = (data ?? {}) as { channel?: unknown; args?: unknown }
-      if (typeof target !== 'string' || !Array.isArray(args) || args.length > 8) return
-      try { this.deps.send(target, caller, args) } catch {}
+    info = { deviceId, caller, ready: false, roleVersion: 1 }
+    const host = this
+    info.protocol = this.protocol.attach({ caller, peer, connectionId,
+      get roleVersion() { return info.roleVersion },
+      get control() { return host.controller === peer },
+      current: () => !peer.closed && info.ready && generation === this.generation && !!this.listener && !!this.device(channel.peerKey)
     })
+    peer.onEvent((name, data) => { if (name === 'ipc.send') info.protocol!.send(data) })
     peer.onClose(() => {
-      info.outbox.close()
+      forgetProvisional()
+      info.protocol?.close()
       this.peers.delete(peer)
       this.electController()
-      if (![...this.peers.values()].some(p => p.deviceId === deviceId)) this.scheduleOwnerRelease(caller.owner)
+      if (![...this.peers.values()].some(p => p.deviceId === deviceId)) this.scheduleOwnerRelease(caller.deviceOwner ?? caller.owner)
       this.deps.changed()
     })
     this.peers.set(peer, info)
-    this.cancelOwnerRelease(caller.owner)
+    this.cancelOwnerRelease(caller.deviceOwner ?? caller.owner)
     this.deps.changed()
   }
 
@@ -280,7 +267,8 @@ export class RemoteHostService {
     if (this.controller && this.peers.has(this.controller) && eligible(this.peers.get(this.controller)!)) return
     this.controller = [...this.peers].find(([, info]) => eligible(info))?.[0] ?? null
     for (const [peer, info] of this.peers) if (info.ready) {
-      void peer.emit('remote.access', { access: peer === this.controller ? 'control' : 'read-only' }).catch(() => {})
+      info.roleVersion++; info.protocol?.roleChanged()
+      void peer.emit('remote.access', { access: peer === this.controller ? 'control' : 'read-only', connectionId: info.caller.connectionId, roleVersion: info.roleVersion }, () => (info.ready && !!this.device(peer.channel.peerKey) && this.peers.get(peer) === info)).catch(() => {})
     }
     this.deps.changed()
   }

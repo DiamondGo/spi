@@ -2,39 +2,38 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), Module = require('node:module'), ts = require('typescript')
 // Production session paths are canonical; macOS /var is an alias of /private/var.
 const root = path.resolve(__dirname, '..'), tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'spi-health-')))
-function load(relative, mocks = {}) {
-  const file = path.join(tmp, path.basename(relative, '.ts') + '.cjs'), mod = new Module(file, module)
-  mod.paths = module.paths; mod.require = name => name in mocks ? mocks[name] : name === '../../shared/sessionHealth' ? load('src/shared/sessionHealth.ts') : name === '../../shared/contextUsage' ? load('src/shared/contextUsage.ts') : require(name)
-  mod._compile(ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, file)
-  return mod.exports
-}
+const load = require('./fixtures/source-module-loader.cjs').createSourceLoader(root, tmp, module)
 function deferred() { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b }); return {promise,resolve,reject} }
 const tick = () => new Promise(resolve => setImmediate(resolve)), instances = []
 let failNext = false
 class FakePi {
   constructor(id, cwd, file, pi, extension, token) {
-    this.id=id; this.cwd=cwd; this.file=file; this.hasExited=false; this.commands=[]
+    this.id=id; this.cwd=cwd; this.file=file; this.token=token; this.hasExited=false; this.commands=[]
     this.child={stdin:{writable:true,write(){return true}}}; this.state={sessionFile:file,isStreaming:false}; this.fail=failNext; failNext=false
     instances.push(this)
-    queueMicrotask(() => this.fail === true ? this.exit() : this.onEvent({type:'extension_ui_request',method:'notify',message:'spi-permission-ready:'+token}))
+    queueMicrotask(() => { if(this.fail===true){this.exit();return} this.onEvent({type:'extension_ui_request',method:'notify',message:'spi-session-current:'+token+':'+JSON.stringify({cwd:this.cwd,file:this.state.sessionFile,reason:'startup'})});this.onEvent({type:'extension_ui_request',method:'notify',message:'spi-permission-ready:'+token}) })
   }
+  async readAtBoundary(type,capture) { return capture(await this.sendCommand(type)) }
   sendCommand(type, fields) {
     this.commands.push(type)
     if (this.hasExited) return Promise.reject(new Error('exited'))
     if (type==='get_state' && this.fail==='late') return Promise.reject(new Error('startup failed before late exit'))
     if (type==='get_state') return this.probe ? this.probe() : Promise.resolve({...this.state})
+    if (type==='get_messages' && this.failHistory) return Promise.reject(Error('fixture history publication unavailable'))
     if (type==='get_messages') return Promise.resolve({messages:[{role:'user',content:'saved history'}]})
     if (type==='prompt') { (this.prompts=this.prompts||[]).push(fields); return this.delivery ? this.delivery.promise : Promise.resolve({}) }
     return Promise.resolve({})
   }
-  exit() { if(this.hasExited)return; this.hasExited=true; this.onExit(1) }
+  exit() { if(this.hasExited)return; this.hasExited=true; this.onExit(1); this.onDrained?.() }
   close() { this.exit() }
   kill() { if(this.fail!=='late')this.exit() }
+  async waitForExit() {}
   async terminate() { if(this.termination) await this.termination.promise; this.exit() }
 }
-const { PiManager }=load('src/main/pi/piManager.ts', {'./piSession':{PiSession:FakePi}, './extensionUi':load('src/main/pi/extensionUi.ts'), './messageQueue':load('src/main/pi/messageQueue.ts')})
+const { PiManager }=load('src/main/pi/piManager.ts', {'./piSession':{PiSession:FakePi}, './extensionUi':load('src/main/pi/extensionUi.ts')})
 const { YoloPolicy }=load('src/main/pi/yolo.ts')
-const extension=path.join(tmp,'bridge.mjs'), file=path.join(tmp,'saved.jsonl'); fs.writeFileSync(extension,'//fixture'); fs.writeFileSync(file,'{}\n')
+const { agentSafetyDecisions }=load('src/main/agents/agentSafety.ts')
+const extension=path.join(tmp,'bridge.mjs'), file=path.join(tmp,'saved.jsonl'); fs.writeFileSync(extension,'//fixture'); fs.writeFileSync(path.join(tmp,'piContextProtocol.js'),'// fixture protocol'); fs.writeFileSync(file,'{}\n')
 const managers=[]; let count=0
 async function setup() {
   const events=[], closed=[], yolo=new YoloPolicy(()=>{})
@@ -50,6 +49,35 @@ async function check(name, fn) { await fn(); count++; console.log('PASS',name) }
     const a=manager.checkSession(id),b=manager.checkSession(id); assert.strictEqual(a,b)
     gate.resolve({...pi.state}); assert.equal((await a).status,'healthy')
     assert.equal(pi.commands.filter(x=>x==='get_state').length,2); assert.ok(!pi.commands.includes('prompt')); assert.ok(!pi.commands.includes('get_messages'))
+  })
+  await check('post-allow cancellation clears only its context fence, preserves prior holds and never misreports a live pending guard',async()=>{
+    for(const held of [false,true]){
+      const {manager,id,pi,yolo}=await setup(),operationId='00000000-0000-4000-8000-000000000001';pi.state.sessionId='native-cancel'
+      if(held)yolo.hold(id)
+      const frame=(phase)=>({type:'spi_context_transition',protocol:1,token:pi.token,operationId,method:'newSession',phase,outcome:'cancelled',nativeId:'native-cancel',file,cwd:tmp})
+      pi.onEvent(frame('begin'));pi.onEvent({type:'extension_ui_request',id:'private-change',method:'select',title:'spi-session-boundary:'+pi.token+':'+JSON.stringify({operationId,cwd:tmp})})
+      await tick();assert.equal(yolo.executionState(id).held,held);assert.equal((await manager.checkSession(id)).status,'healthy');assert.ok(manager.fileOwnership(file).uncertainIds.includes(id))
+      pi.onEvent(frame('end'));await tick();await tick()
+      assert.equal(manager.fileOwnership(file).uncertainIds.includes(id),false);assert.equal(yolo.executionState(id).held,held);assert.equal((await manager.checkSession(id)).status,'healthy');assert.equal((await manager.open(tmp,file)).sessionId,id)
+    }
+  })
+  await check('explicit check/state/boundary reads repair a cancelled unchanged context after a transient sync failure without retry spin',async()=>{
+    for(const failure of ['state','history'])for(const retry of ['check','state','boundary']){
+      const {manager,id,pi}=await setup(),op='00000000-0000-4000-8000-000000000009';pi.state.sessionId='native-retry'
+      if(failure==='state')pi.probe=()=>Promise.reject(Error('fixture sync unavailable'));else pi.failHistory=true
+      const frame=phase=>({type:'spi_context_transition',protocol:1,token:pi.token,operationId:op,method:'newSession',phase,outcome:'cancelled',nativeId:'native-retry',file,cwd:tmp})
+      pi.onEvent(frame('begin'));pi.onEvent({type:'extension_ui_request',id:'retry-boundary',method:'select',title:'spi-session-boundary:'+pi.token+':'+JSON.stringify({operationId:op,cwd:tmp})});pi.onEvent(frame('end'))
+      await tick();await tick();assert.equal(manager.fileOwners.get(id).boundary,true);const calls=pi.commands.length;await tick();await tick();assert.equal(pi.commands.length,calls,'no automatic failed-read spin')
+      pi.probe=undefined;pi.failHistory=false
+      if(retry==='check')await manager.checkSession(id);else if(retry==='state')await manager.getState(id);else await manager.readAtBoundary(id,'get_state',s=>s)
+      await tick();await tick();assert.equal(manager.fileOwners.get(id).boundary,false,retry+' must trigger publication even when identity did not change');assert.equal((await manager.open(tmp,file)).sessionId,id);assert.equal(pi.commands.filter(t=>t==='prompt').length,0)
+    }
+  })
+  await check('begin-only and ready-before-end never allow recovery or authoritative reads',async()=>{
+    const {manager,id,pi}=await setup(),op='00000000-0000-4000-8000-000000000008';pi.onEvent({type:'spi_context_transition',protocol:1,token:pi.token,operationId:op,method:'newSession',phase:'begin'})
+    const count=instances.length;await assert.rejects(manager.recoverSession(id),/changing/);assert.equal(instances.length,count);assert.equal(pi.hasExited,false)
+    await assert.rejects(manager.getState(id),/ownership changed/);await assert.rejects(manager.readAtBoundary(id,'get_state',x=>x),/ownership changed/)
+    pi.onEvent({type:'extension_ui_request',method:'notify',message:'spi-session-current:'+pi.token+':'+JSON.stringify({cwd:tmp,file,reason:'new'})});await tick();await assert.rejects(manager.recoverSession(id),/changing/);assert.equal(manager.fileOwners.get(id).publishedReset,0);assert.ok(manager.fileOwners.get(id).boundary)
   })
   await check('task starts replay ordered owner health without probing or accepting retired/dead writers',async()=>{
     const {manager,id,pi,events}=await setup(),commands=pi.commands.length
@@ -107,7 +135,7 @@ async function check(name, fn) { await fn(); count++; console.log('PASS',name) }
     pi.onEvent({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'working'}})
     assert.equal(events.filter(e=>e.event.type==='spi_session_health').at(-1).event.health.status,'healthy')
     assert.equal(pi.commands.length,n);assert.equal(manager.getPendingMessages(id).paused,true);assert.equal(manager.getPendingMessages(id).items[0].text,'keep')
-    assert.equal(yolo.canAutoAllowExtension(id),false)
+    assert.equal(agentSafetyDecisions.canAutoAnswerTool(manager.executionContext(id).read,()=>yolo.isEnabled(id)).allowed,false)
   })
   await check('a late probe failure cannot overwrite more recent agent output or pause a live task',async()=>{
     const {manager,id,pi,events,yolo}=await setup();yolo.setEnabled(id,true);pi.onEvent({type:'agent_start'})
@@ -115,7 +143,7 @@ async function check(name, fn) { await fn(); count++; console.log('PASS',name) }
     const request=manager.checkSession(id)
     pi.onEvent({type:'tool_execution_update',toolCallId:'tool',partialResult:{content:[]}})
     gate.reject(new Error('old timeout'));assert.equal((await request).status,'healthy')
-    assert.ok(!events.some(e=>e.event.health?.status==='unresponsive'));assert.equal(manager.getPendingMessages(id).paused,false);assert.equal(yolo.canAutoAllowExtension(id),true)
+    assert.ok(!events.some(e=>e.event.health?.status==='unresponsive'));assert.equal(manager.getPendingMessages(id).paused,false);assert.equal(agentSafetyDecisions.canAutoAnswerTool(manager.executionContext(id).read,()=>yolo.isEnabled(id)).allowed,true)
   })
   await check('private notifications are not working-state evidence and late exited events cannot revive a tab',async()=>{
     const {manager,id,pi,events}=await setup();pi.probe=()=>Promise.reject(new Error('timeout'));await manager.checkSession(id)
@@ -269,123 +297,6 @@ async function check(name, fn) { await fn(); count++; console.log('PASS',name) }
     const now=Date.now; Date.now=()=>now()+121000
     try { assert.equal((await manager.checkSession(id)).stalled,true); assert.equal(pi.hasExited,false); assert.ok(!pi.commands.includes('abort')) } finally {Date.now=now}
   })
-  const store=load('src/renderer/src/store.ts',{react:{useSyncExternalStore(){}}})
-  await check('recovery reply repairs a missed healthy event without overwriting newer work or a newer exit',async()=>{
-    const previous=global.window;let gate=deferred();global.window={spi:{recoverSession:()=>gate.promise}}
-    try{
-      const id='missed-recovery';store.addSession(id,tmp,{sessionFile:file,isStreaming:false});store.setDraft(id,'keep draft');store.setPendingImages(id,[{data:'YQ==',mimeType:'image/png'}])
-      store.updatePendingMessages({sessionId:id,version:1,paused:true,items:[]})
-      store.applyEvent(id,{type:'spi_session_health',health:{status:'exited',checkedAt:1,revision:40}})
-      let pending=store.recoverSession(id)
-      store.applyEvent(id,{type:'spi_session_health',health:{status:'recovering',checkedAt:2,revision:41}})
-      gate.resolve({health:{status:'healthy',checkedAt:3,revision:42},state:{sessionFile:file,isStreaming:false},messages:[{role:'user',content:'saved recovery history'}]});await pending
-      let s=store.getStore().sessions[id];assert.equal(s.health.status,'healthy');assert.equal(s.items[0].text,'saved recovery history');assert.equal(s.draft,'keep draft');assert.equal(s.pendingImages.length,1);assert.equal(s.pendingQueue.paused,true)
-      store.applyEvent(id,{type:'agent_start'});store.applyEvent(id,{type:'message_start',message:{role:'user',content:'after snapshot'}})
-      store.applyEvent(id,{type:'spi_session_health',health:{status:'healthy',checkedAt:3,revision:42},state:{isStreaming:false},messages:[]})
-      assert.equal(store.getStore().sessions[id].streaming,true);assert.equal(store.getStore().sessions[id].items.at(-1).text,'after snapshot')
-      gate=deferred();pending=store.recoverSession(id)
-      store.applyEvent(id,{type:'spi_session_health',health:{status:'healthy',checkedAt:4,revision:43}})
-      store.applyEvent(id,{type:'agent_start'});store.applyEvent(id,{type:'message_start',message:{role:'user',content:'new work'}})
-      gate.resolve({health:{status:'healthy',checkedAt:3,revision:42},state:{sessionFile:file,isStreaming:false},messages:[{role:'user',content:'old reply must not rewind'}]});await pending
-      s=store.getStore().sessions[id];assert.equal(s.streaming,true);assert.equal(s.items.at(-1).text,'new work');assert.equal(s.health.revision,43)
-      gate=deferred();pending=store.recoverSession(id)
-      store.applyEvent(id,{type:'spi_session_health',health:{status:'exited',checkedAt:5,revision:44}})
-      gate.resolve({health:{status:'healthy',checkedAt:4,revision:43},state:{isStreaming:false},messages:[]});await pending
-      assert.equal(store.getStore().sessions[id].health.status,'exited')
-    }finally{global.window=previous}
-  })
-  await check('check reply clears a missed healthy event, but never supersedes newer health',async()=>{
-    const previous=global.window;let gate=deferred();global.window={spi:{checkSession:()=>gate.promise}}
-    try{
-      const id='missed-check';store.addSession(id,tmp,{isStreaming:true});store.setDraft(id,'keep')
-      store.applyEvent(id,{type:'spi_session_health',health:{status:'exited',checkedAt:1,revision:50}})
-      let pending=store.checkSession(id);gate.resolve({status:'healthy',checkedAt:2,revision:51});await pending
-      assert.equal(store.getStore().sessions[id].health.status,'healthy');assert.equal(store.getStore().sessions[id].draft,'keep')
-      gate=deferred();pending=store.checkSession(id);store.applyEvent(id,{type:'spi_session_health',health:{status:'exited',checkedAt:3,revision:53}})
-      gate.resolve({status:'healthy',checkedAt:2,revision:52});await pending;assert.equal(store.getStore().sessions[id].health.status,'exited')
-      // Old hosts without ordering are still supported, but their reply cannot beat a newer event.
-      gate=deferred();pending=store.checkSession(id);store.applyEvent(id,{type:'spi_session_health',health:{status:'exited',checkedAt:4}})
-      gate.resolve({status:'healthy',checkedAt:3});await pending;assert.equal(store.getStore().sessions[id].health.status,'exited')
-    }finally{global.window=previous}
-  })
-  await check('renderer calibration and recovery keep draft, images and queue while replacing saved history',async()=>{
-    store.addSession('ui',tmp,{sessionFile:file,isStreaming:true}); store.setDraft('ui','draft'); store.setPendingImages('ui',[{data:'YQ==',mimeType:'image/png'}])
-    store.loadHistory('ui',[{kind:'assistant',done:false,blocks:[{kind:'text',text:'partial',done:false}]}])
-    store.applyEvent('ui',{type:'spi_session_health',health:{status:'unresponsive',checkedAt:1}})
-    store.applyEvent('ui',{type:'spi_session_health',health:{status:'healthy',checkedAt:2},state:{sessionFile:file,isStreaming:false},messages:[{role:'user',content:'restored'}]})
-    const s=store.getStore().sessions.ui; assert.equal(s.streaming,false); assert.equal(s.draft,'draft'); assert.equal(s.pendingImages.length,1); assert.equal(s.items[0].text,'restored')
-    store.applyEvent('ui',{type:'message_end',message:{role:'assistant',stopReason:'error',errorMessage:'network unavailable'}})
-    assert.equal(store.getStore().sessions.ui.error,'network unavailable')
-  })
-  await check('renderer progress clears old health/stalled/action errors without accumulating notices',async()=>{
-    store.addSession('progress',tmp,{isStreaming:true});store.setDraft('progress','keep draft')
-    for(let n=0;n<8;n++)store.applyEvent('progress',{type:'spi_session_health',health:{status:'unresponsive',checkedAt:n}})
-    assert.equal(store.getStore().sessions.progress.items.length,0)
-    store.setSessionHealthError('progress','old check failure')
-    assert.doesNotThrow(()=>store.applyEvent('progress',{type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'resumed'}}))
-    assert.equal(store.getStore().sessions.progress.health.status,'unresponsive') // Only the owner can confirm its input pipe is usable.
-    store.applyEvent('progress',{type:'spi_session_health',health:{status:'healthy',checkedAt:9}})
-    let s=store.getStore().sessions.progress;assert.equal(s.health.status,'healthy');assert.equal(s.healthError,undefined);assert.equal(s.draft,'keep draft')
-    store.applyEvent('progress',{type:'spi_session_health',health:{status:'healthy',checkedAt:9,stalled:true}})
-    store.applyEvent('progress',{type:'tool_execution_start',toolCallId:'t',toolName:'read',args:{}})
-    assert.equal(store.getStore().sessions.progress.health.stalled,undefined)
-    store.applyEvent('progress',{type:'spi_session_health',health:{status:'recovering',checkedAt:10}})
-    store.applyEvent('progress',{type:'agent_start'});assert.equal(store.getStore().sessions.progress.health.status,'recovering')
-    store.applyEvent('progress',{type:'spi_session_health',health:{status:'exited',checkedAt:11}})
-    store.applyEvent('progress',{type:'agent_settled'});assert.equal(store.getStore().sessions.progress.health.status,'exited')
-  })
-  await check('successful model output clears only a prior model failure, not unrelated operation errors',async()=>{
-    store.addSession('model',tmp,{isStreaming:true})
-    store.applyEvent('model',{type:'message_end',message:{role:'assistant',stopReason:'error',errorMessage:'old model failure'}})
-    store.applyEvent('model',{type:'message_start',message:{role:'assistant',content:[]}})
-    store.applyEvent('model',{type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'success'}})
-    assert.equal(store.getStore().sessions.model.error,undefined)
-    store.setSessionError('model','settings failure')
-    store.applyEvent('model',{type:'message_update',assistantMessageEvent:{type:'thinking_delta',delta:'working'}})
-    assert.equal(store.getStore().sessions.model.error,'settings failure')
-    store.setSessionError('model','retry failure','model');store.applyEvent('model',{type:'auto_retry_end',success:true})
-    assert.equal(store.getStore().sessions.model.error,undefined)
-  })
-  const React=require('react'),{renderToStaticMarkup}=require('react-dom/server'),preferences={useT:()=>text=>text}
-  const {SessionHealthBanner}=load('src/renderer/src/components/SessionHealthBanner.tsx',{'../store':store,'../preferences':preferences,'../remote':{useRemoteReadOnly:()=>false},'./SessionRecoveryDialog':{SessionRecoveryDialog:()=>null}})
-  await check('recovery dialog is passive until confirmation, single-flight, retryable and read-only safe',async()=>{
-    const previous=global.document;global.document={body:{}}
-    try {
-      let calls=0,closed=0,readOnly=false,gate=deferred(),values=[]
-      const {SessionRecoveryDialog}=load('src/renderer/src/components/SessionRecoveryDialog.tsx',{
-        react:{...React,useId:()=> 'recovery-test',useRef:value=>({current:value}),useEffect(){},useState:value=>[value,next=>values.push(next)]},
-        'react-dom':{createPortal:element=>element},'../preferences':preferences,
-        '../remote':{useRemoteReadOnly:()=>readOnly,remoteErrorText:String},
-        '../store':{recoverSession:id=>{assert.equal(id,'recovery-ui');calls++;return gate.promise}}
-      })
-      const make=(disabled=false)=>SessionRecoveryDialog({sessionId:'recovery-ui',disabled,onClose:()=>closed++})
-      const submit=dialog=>dialog.props.children.props.onSubmit({preventDefault(){}})
-      const cancel=dialog=>dialog.props.children.props.children.at(-1).props.children[0].props.onClick()
-      let dialog=make();assert.equal(calls,0);cancel(dialog);assert.equal(closed,1);assert.equal(calls,0)
-      dialog=make();dialog.props.onCancel({preventDefault(){}});assert.equal(closed,2);assert.equal(calls,0)
-      submit(make(true));readOnly=true;submit(make());readOnly=false;assert.equal(calls,0)
-      dialog=make();submit(dialog);submit(dialog);assert.equal(calls,1)
-      gate.reject(new Error('RECOVERY_FAILED_VISIBLE'));await tick();assert.ok(values.includes('Error: RECOVERY_FAILED_VISIBLE'));assert.equal(closed,2)
-      gate=deferred();submit(dialog);assert.equal(calls,2);gate.resolve();await tick();assert.equal(closed,3)
-      for(const file of ['SessionHealthBanner','SessionActions'])assert.ok(!fs.readFileSync(path.join(root,'src/renderer/src/components',file+'.tsx'),'utf8').includes('window.confirm'))
-    } finally {global.document=previous}
-  })
-  const {ChatView}=load('src/renderer/src/components/ChatView.tsx',{'../store':store,'../preferences':preferences,'../ansi':{renderAnsi:text=>text},'../remote':{useRemoteReadOnly:()=>false},'../userMessageNavigation':load('src/renderer/src/userMessageNavigation.ts'),'./DiffView':{DiffView:()=>null},'./PendingMessages':{PendingMessages:()=>null}})
-  const base={id:'render',cwd:tmp,items:[],streaming:false,submitting:false}
-  const banner=patch=>renderToStaticMarkup(React.createElement(SessionHealthBanner,{session:{...base,...patch}}))
-  await check('healthy sessions render no connection banner/buttons; every fault renders only one',()=>{
-    assert.equal(banner({}),'');assert.equal(banner({health:{status:'healthy',checkedAt:1}}),'')
-    for(const status of ['unresponsive','exited','recovering'])assert.equal((banner({health:{status,checkedAt:2}}).match(/class="session-health warning"/g)||[]).length,1)
-    assert.equal(banner({health:{status:'healthy',stalled:true,checkedAt:2}}),'')
-    const html=banner({health:{status:'healthy',checkedAt:3},healthError:'check action failed'})
-    assert.ok(!html.includes('检查连接'));assert.ok(!html.includes('恢复会话'));assert.ok(html.includes('check action failed'))
-  })
-  await check('ordinary errors display once, without recovery controls or duplicate empty-chat errors',()=>{
-    const session={...base,error:'ONE_MODEL_ERROR',health:{status:'healthy',checkedAt:1}}
-    const html=renderToStaticMarkup(React.createElement(React.Fragment,null,React.createElement(SessionHealthBanner,{session}),React.createElement(ChatView,{session})))
-    assert.equal((html.match(/ONE_MODEL_ERROR/g)||[]).length,1);assert.ok(!html.includes('检查连接'));assert.ok(!html.includes('恢复会话'))
-    const duplicate=banner({health:{status:'unresponsive',checkedAt:2},error:'SAME_ERROR',healthError:'SAME_ERROR'})
-    assert.equal((duplicate.match(/SAME_ERROR/g)||[]).length,1)
-  })
+  // Standard recovery UI and replica checks live in agent-gui, agent-store and the real recovery smoke.
   console.log(`RESULT PASS ${count} session health/recovery checks`)
-} finally {for(const manager of managers)manager.closeAll();fs.rmSync(tmp,{recursive:true,force:true})} })().catch(error=>{console.error(error);process.exitCode=1})
+} finally {for(const manager of managers)await manager.closeAll();fs.rmSync(tmp,{recursive:true,force:true})} })().catch(error=>{console.error(error);process.exitCode=1})

@@ -11,10 +11,11 @@ function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve
 class Pi {
  constructor(id,cwd,file,_pi,_ext,token){this.cwd=cwd;this.hasExited=false;this.commands=[];this.state={isStreaming:false,model:{id:'fixture',contextWindow:1000},sessionFile:file};this.stats={contextUsage:{tokens:250,contextWindow:1000,percent:25}};this.child={stdin:{write(){},writable:true}};instances.push(this);queueMicrotask(()=>this.onEvent({type:'extension_ui_request',method:'notify',message:'spi-permission-ready:'+token}))}
  async sendCommand(type,fields={},timeout){this.commands.push({type,fields,timeout});if(type==='get_state')return this.probe?this.probe():{...this.state};if(type==='get_session_stats')return this.statsGate?this.statsGate.promise:this.stats;if(type==='get_messages')return{messages:[{role:'compactionSummary',summary:'COMPACT_SUMMARY'},{role:'user',content:'retained'}]};if(type==='compact'){this.state.isCompacting=true;this.onEvent({type:'agent_settled'});this.onEvent({type:'compaction_start',reason:'manual'});try{if(this.compactGate)await this.compactGate.promise;this.stats={contextUsage:{tokens:null,contextWindow:1000,percent:null}};return{summary:'COMPACT_SUMMARY'}}finally{this.state.isCompacting=false;this.onEvent({type:'compaction_end',reason:'manual'})}};return{}}
- close(){this.hasExited=true;this.onExit?.(0)}
+ close(){this.hasExited=true;this.onExit?.(0);this.onDrained?.()}
+ async waitForExit(){}
 }
 const {PiManager}=load('src/main/pi/piManager.ts',{'./piSession':{PiSession:Pi}})
-const extension=path.join(tmp,'extension.mjs'),history=path.join(tmp,'history.jsonl');fs.writeFileSync(extension,'// fixture');fs.writeFileSync(history,'{}\n')
+const extension=path.join(tmp,'extension.mjs'),history=path.join(tmp,'history.jsonl');fs.writeFileSync(extension,'// fixture');fs.writeFileSync(path.join(tmp,'piContextProtocol.js'),'// fixture protocol');fs.writeFileSync(history,'{}\n')
 async function setup(){const events=[],manager=new PiManager('fixture',new YoloPolicy(()=>{}),extension,e=>events.push(e),()=>{},()=>true);managers.push(manager);const {sessionId:id,state}=await manager.open(tmp,history);return{manager,id,state,events,pi:instances.at(-1)}}
 let count=0;async function check(name,fn){await fn();console.log('PASS',name);count++}
 ;(async()=>{try{
@@ -72,12 +73,6 @@ let count=0;async function check(name,fn){await fn();console.log('PASS',name);co
   assert.equal(manager.sessionInTransition(id),false);pi.compactGate=null;await manager.compactSession(id)
   assert.equal(pi.commands.filter(c=>c.type==='prompt').length,0)
  })
- await check('replacing projected history preserves draft, images and outbox state',()=>{
-  const store=load('src/renderer/src/store.ts',{react:{useSyncExternalStore(){}}})
-  store.addSession('view','/project',{isStreaming:false});store.setDraft('view','DRAFT');store.setPendingImages('view',[{mimeType:'image/png',data:'YQ=='}])
-  store.applyEvent('view',{type:'compaction_start',reason:'manual'});assert.equal(store.getStore().sessions.view.state.isCompacting,true)
-  store.applyEvent('view',{type:'spi_session_compacted',state:{isStreaming:false,isCompacting:false},messages:[{role:'compactionSummary',summary:'summary'},{role:'user',content:'keep'}]})
-  const view=store.getStore().sessions.view;assert.equal(view.draft,'DRAFT');assert.equal(view.pendingImages.length,1);assert.equal(view.items[0].kind,'compaction');assert.equal(view.state.isCompacting,false)
- })
+ // Standard compaction preserves drafts in agent-store and context-usage-smoke.
  console.log('RESULT PASS',count,'context/compaction checks')
-}finally{for(const manager of managers)manager.closeAll();fs.rmSync(tmp,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exitCode=1})
+}finally{for(const manager of managers)await manager.closeAll();fs.rmSync(tmp,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exitCode=1})

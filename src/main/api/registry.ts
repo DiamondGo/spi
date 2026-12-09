@@ -1,8 +1,9 @@
 // One table of main-process handlers shared by local windows (ipcMain) and paired remote
 // devices (encrypted RPC). Handlers that only make sense on this machine opt out of remote use.
+import type { WebContents } from 'electron'
 export type Caller =
-  | { kind: 'local'; owner: string; sender: Electron.WebContents; mainFrame: boolean }
-  | { kind: 'remote'; owner: string; deviceId: string }
+  | { kind: 'local'; owner: string; sender: WebContents; mainFrame: boolean }
+  | { kind: 'remote'; owner: string; deviceId: string; connectionId?: string; deviceOwner?: string }
 
 type Invoke = (caller: Caller, ...args: any[]) => unknown
 type Send = (caller: Caller, ...args: any[]) => void

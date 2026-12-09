@@ -73,6 +73,7 @@ export class SecureChannel {
   private readonly sendCipher: CipherState
   private readonly recvCipher: CipherState
   private sendQueue: Promise<void> = Promise.resolve()
+  private closing = false
 
   constructor(stream: ByteStream, reader: FrameReader, send: CipherState, recv: CipherState, peerKey: Uint8Array, handshakeHash: Uint8Array) {
     this.stream = stream; this.reader = reader
@@ -82,20 +83,28 @@ export class SecureChannel {
   }
 
   /** Sends one application message of any size; chunks never interleave with other messages. */
-  send(message: Uint8Array): Promise<void> {
+  send(message: Uint8Array, allowed: () => boolean = () => true, prepare?: () => Uint8Array | null): Promise<void> {
     if (message.length > MAX_APP_MESSAGE) return Promise.reject(new Error('message too large'))
     const run = async () => {
+      if (this.closing) return
+      const current = prepare ? prepare() : message
+      if (!current || !allowed()) return
+      if (current.length > MAX_APP_MESSAGE) throw new Error('message too large')
       let offset = 0
       do {
-        const end = Math.min(offset + CHUNK, message.length)
+        // Queue admission is not permission to write later, so allowed() is decided at the head.
+        // A started message cannot be skipped on a framed stream: it completes unless the channel
+        // is closing. Revocation and host stop close the channel, so their remaining chunks never leak.
+        if (this.closing) return
+        const end = Math.min(offset + CHUNK, current.length)
         const plain = new Uint8Array(1 + end - offset)
-        plain[0] = end === message.length ? 1 : 0
-        plain.set(message.subarray(offset, end), 1)
+        plain[0] = end === current.length ? 1 : 0
+        plain.set(current.subarray(offset, end), 1)
         const frame = this.sendCipher.encryptWithAd(EMPTY, plain)
         this.bytesSent += frame.length + 2
         await writeFrame(this.stream, frame)
         offset = end
-      } while (offset < message.length)
+      } while (offset < current.length)
     }
     this.queuedBytes += message.length
     const result = this.sendQueue.then(run).finally(() => { this.queuedBytes -= message.length })
@@ -127,7 +136,7 @@ export class SecureChannel {
     }
   }
 
-  close(reason?: string): Promise<void> { return this.stream.close(reason) }
+  close(reason?: string): Promise<void> { this.closing = true; return this.stream.close(reason) }
 }
 
 /** The host closed mid-handshake: either it rejected this device or the relay dropped. */

@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false
+  },
+  "include": [
+    "src/shared/agent/**/*.ts",
+    "src/main/agents/**/*.ts",
+    "scripts/fixtures/fixtureAgentBackend.ts",
+    "scripts/fixtures/agent-contract.test.ts",
+    "scripts/fixtures/agent-manager.test.ts",
+    "scripts/fixtures/agent-safety.test.ts",
+    "scripts/fixtures/agent-operation-policies.test.ts",
+    "scripts/fixtures/agent-message-queue.test.ts",
+    "scripts/fixtures/agent-capabilities.test.ts",
+    "scripts/fixtures/agent-interactions.test.ts",
+    "scripts/fixtures/agent-lifecycle.test.ts",
+    "scripts/fixtures/agent-compaction.test.ts"
+  ]
+}

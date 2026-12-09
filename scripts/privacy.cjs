@@ -29,8 +29,9 @@ function scanTree(dir,{binary=false}={}){
 }
 function repo(){
   const root=path.resolve(__dirname,'..'), files=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z'],{cwd:root}).toString().split('\0').filter(Boolean)
-  for(const name of files)if(fs.statSync(path.join(root,name)).isFile())scanBuffer(fs.readFileSync(path.join(root,name)),name)
-  console.log('Privacy check passed for '+files.length+' Git candidate files')
+  let scanned=0
+  for(const name of files){const file=path.join(root,name);if(fs.statSync(file,{throwIfNoEntry:false})?.isFile()){scanBuffer(fs.readFileSync(file),name);scanned++}}
+  console.log('Privacy check passed for '+scanned+' Git candidate files')
 }
 module.exports={scanTree,scanBuffer,repo}
 if(require.main===module)try{if(process.argv[2])scanTree(path.resolve(process.argv[2]),{binary:true});else repo()}catch(e){console.error(e.message);process.exitCode=1}

@@ -1,3 +1,4 @@
+const H = require('./agent-smoke-helpers.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -45,11 +46,11 @@ module.exports = async function ({ app, launch, stop, waitFor, pass, fill, artif
     pass('real defaults are dark / English / confirm on; sidebar and far-right settings are icons')
 
     await open()
-    assert.equal(await evaluate(`document.querySelector('#app-settings-title').textContent`),'Settings')
+    assert.equal(await evaluate(`document.querySelector('.app-settings-dialog h2').textContent`),'Settings')
     await capture('settings-dialog-en')
     assert.ok(await evaluate(`document.querySelector('.app-settings-dialog').contains(document.activeElement)`))
     await set('language','zh')
-    assert.equal(await evaluate(`document.querySelector('#app-settings-title').textContent`),'设置')
+    assert.equal(await evaluate(`document.querySelector('.app-settings-dialog h2').textContent`),'设置')
     assert.ok(await evaluate(`document.querySelector('.app-settings-content').textContent.includes('退出会中止当前打开的会话')&&document.querySelector('.app-settings-content').textContent.includes('只影响 sPi')`))
     await capture('settings-dialog-zh')
     assert.ok(await evaluate(`document.querySelector('.tb-model').textContent.startsWith('模型：')&&!!document.querySelector('.sidebar-mode-toggle button[aria-label="目录"]')`))
@@ -65,14 +66,14 @@ module.exports = async function ({ app, launch, stop, waitFor, pass, fill, artif
     await waitFor(()=>evaluate(`!document.querySelector('.app-settings-dialog')`),'Escape closes modal')
     pass('settings dialog traps focus and closes with Escape')
 
-    const id=Object.keys((await evaluate('window.spi.getYoloState()')).sessions)[0]
-    await waitFor(()=>evaluate(`!!document.querySelector('select[title="Title bar Model"] option[value="spi-test/fixture"]')`),'fixture model in English header')
-    await evaluate(`(()=>{const e=document.querySelector('select[title="Title bar Model"]');e.value='spi-test/fixture';e.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-    await waitFor(()=>evaluate(`window.spi.getState(${JSON.stringify(id)}).then(s=>s.model.provider==='spi-test')`),'fixture model selected')
+    const id=Object.keys((await H.automationSessions(app)).sessions)[0]
+    const fixtureModel=await H.selectModel(app,id)
+    await waitFor(()=>evaluate(`!!document.querySelector('[data-control="model"] option:checked')`),'opaque fixture model in English header')
+    await waitFor(async()=> (await H.snapshot(app,id)).state.selectedModelKey===fixtureModel.key,'fixture model selected')
     await fill(app,JSON.stringify({tool:'bash',input:{command:'printf SPI_SETTINGS_OUTPUT'}}))
     await evaluate(`document.querySelector('.btn-send').click()`)
     assert.equal(await evaluate(`document.querySelector('input[aria-label="YOLO"]').checked`),false)
-    await waitFor(()=>evaluate(`window.__smokeEvents.some(e=>e.sessionId===${JSON.stringify(id)}&&e.event.type==='agent_settled')`),'fixture finished')
+    await waitFor(()=>evaluate(`window.__smokeEvents.some(e=>e.sessionId===${JSON.stringify(id)}&&e.change.type==='state'&&e.change.state.task?.status==='settled')`),'fixture finished')
     assert.ok(await evaluate(`document.querySelector('.tool-output-text').textContent.includes('SPI_SETTINGS_OUTPUT')`))
     assert.equal(await evaluate(`!!document.querySelector('.permission-request,.permissions')`),false)
     pass('YOLO off follows Pi: an approved tool runs without an added sPi approval panel')

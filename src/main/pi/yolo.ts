@@ -1,36 +1,29 @@
 import type { YoloSnapshot } from '../../shared/types'
+import { ExecutionGuard, type ExecutionGuardState } from '../agents/executionGuard'
+import { YoloAutomation } from '../agents/yoloAutomation'
 
-// A session-local automation switch, NOT another permission policy. Both states
-// delegate tool decisions to Pi; the bridge only enforces readiness/Stop/liveness.
-// Legacy spi-permissions.json is deliberately neither read nor modified.
+// Pi compatibility view only: ready/hold live in ExecutionGuard, enabled in YoloAutomation.
+// Both switch states delegate tool decisions to Pi; never read/write spi-permissions.json.
 export class YoloPolicy {
-  private sessions = new Map<string, { enabled: boolean; ready: boolean; stopping: boolean }>()
+  private readonly execution = new ExecutionGuard()
+  private readonly automation = new YoloAutomation()
   private observers = new Set<() => void>()
   constructor(private changed: (state: YoloSnapshot) => void) {}
-
   snapshot(): YoloSnapshot {
-    return { sessions: Object.fromEntries([...this.sessions].map(([id, s]) => [id, { enabled: s.enabled, ready: s.ready }])) }
+    return { sessions: Object.fromEntries(this.execution.entries().map(([id, state]) => [id, { enabled: this.automation.isEnabled(id), ready: state.ready }])) }
   }
   subscribe(listener: () => void): () => void { this.observers.add(listener); return () => this.observers.delete(listener) }
   private emit(): void { this.changed(this.snapshot()); for (const observer of this.observers) observer() }
-  private session(id: string) { const s = this.sessions.get(id); if (!s) throw new Error('session not found'); return s }
-  open(id: string): void { this.sessions.set(id, { enabled: false, ready: false, stopping: false }); this.emit() }
-  ready(id: string): void { this.session(id).ready = true; this.emit() }
-  isReady(id: string): boolean { return !!this.sessions.get(id)?.ready }
-  setEnabled(id: string, enabled: boolean): void {
-    if (typeof enabled !== 'boolean') throw new Error('YOLO must be a boolean')
-    this.session(id).enabled = enabled
-    this.emit()
-  }
-  begin(id: string): void { this.session(id).stopping = false }
-  hold(id: string): void { this.session(id).stopping = true }
+  open(id: string): number { const generation = this.execution.open(id); this.automation.open(id); this.emit(); return generation }
+  ready(id: string): void { this.execution.ready(id); this.emit() }
+  isReady(id: string): boolean { return this.execution.state(id)?.ready === true }
+  executionState(id: string): ExecutionGuardState | undefined { return this.execution.state(id) }
+  isEnabled(id: string): boolean { return this.automation.isEnabled(id) }
+  setEnabled(id: string, enabled: boolean): void { this.automation.setEnabled(id, enabled); this.emit() }
+  begin(id: string): void { this.execution.begin(id) }
+  beginStop(id: string): () => void { return this.execution.beginStop(id) }
+  isStopping(id: string): boolean { return this.execution.state(id)?.stopping === true }
+  hold(id: string): void { this.execution.hold(id) }
   stop(id: string): void { this.hold(id) }
-  close(id: string): void { this.sessions.delete(id); this.emit() }
-  canAutoAllowExtension(id: string): boolean { const s = this.sessions.get(id); return !!s?.ready && !s.stopping && s.enabled }
-  allowsExecution(id: string, cwd: unknown, tool: unknown, input: unknown): boolean {
-    const s = this.sessions.get(id)
-    if (!s?.ready || s.stopping || typeof cwd !== 'string' || !cwd || typeof tool !== 'string' || !tool ||
-        !input || typeof input !== 'object' || Array.isArray(input)) return false
-    try { return JSON.stringify(input).length <= 1024 * 1024 } catch { return false }
-  }
+  close(id: string): void { this.execution.close(id); this.automation.close(id); this.emit() }
 }

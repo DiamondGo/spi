@@ -3,16 +3,17 @@ import { join } from 'path'
 import { bytesEqual, type KeyPair } from './noise'
 import { clientHandshake, HandshakeClosed } from './secure'
 import { RpcPeer, RpcDisconnected } from './rpc'
+import type { PreparedClientProtocol, RemoteProtocolHello } from './clientProtocol'
 import { decodePairingCode, fromBase64, keyFingerprint, toBase64 } from './pairing'
-import { PROTOCOL_VERSION, REMOTE_EVENT_CHANNELS } from './protocol'
 import type { RemoteBackend } from './backend'
 import { TunnelMissingError } from './devTunnels'
 import type { TransportAddress } from './transport'
-import { readJson, writeJsonAtomic } from './stateFile'
-import type { LayoutState, RemoteAccessRole, RemoteConnectionState, RemoteHostEntry, RemoteRejectReason } from '../../shared/types'
+import { createAgentRemoteForget, type AgentRemoteMetadata } from '../config/agentRemoteMetadata'
+import { type AgentStateStore } from '../config/agentStateStore'
+import type { AgentForgetResult } from '../../shared/agent/bootstrap'
+import type { RemoteAccessRole, RemoteConnectionState, RemoteHostEntry, RemoteRejectReason } from '../../shared/types'
 
 interface HostRecord { id: string; name: string; hostKey: string; address: TransportAddress; pairedAt: number }
-interface ClientConfig { version: 1; hosts: HostRecord[]; layouts: Record<string, LayoutState> }
 
 export interface ClientDependencies {
   dataDir: string
@@ -23,41 +24,62 @@ export interface ClientDependencies {
   log?(message: string): void
 }
 
+/** Pairing data patches the CURRENT disk document; layouts belong only to the Agent state bridge.
+ * Injection is for composition/testing, never a runtime persistence mode or legacy fallback.
+ */
+export interface AgentClientPersistence {
+  metadata: AgentRemoteMetadata
+  state: AgentStateStore
+  /** Close this host's windows before its pairing is removed. A failure means the host was NOT forgotten. */
+  closeHost?(hostId: string): void | Promise<void>
+  /** Pairing removal is committed, e.g. AgentBootstrap.dropHost. */
+  forgotten?(hostId: string): void
+}
+
 const RETRY_MIN_MS = 1_000
 const RETRY_MAX_MS = 30_000
 const FIRST_CONNECT_TIMEOUT_MS = 45_000
 
-function hello(peer: RpcPeer, deviceName: string): Promise<{ hostName: string; protocol: number; access: RemoteAccessRole }> {
-  return peer.call('remote.hello', { deviceName, protocol: PROTOCOL_VERSION }).then(result => {
-    const r = result as { hostName?: unknown; protocol?: unknown; access?: unknown }
-    if (r?.protocol !== PROTOCOL_VERSION) throw new Error('The host runs an incompatible sPi version; update both computers')
-    if (r.access !== 'control' && r.access !== 'read-only') throw new Error('The host runs an incompatible sPi version; update both computers')
-    return { access: r.access, hostName: typeof r.hostName === 'string' && r.hostName.trim() ? r.hostName.trim().slice(0, 64) : 'sPi host', protocol: r.protocol }
-  })
-}
-
 export class RemoteClientService {
-  private config: ClientConfig
   private readonly connections = new Map<string, RemoteConnection>()
-  private readonly file: string
-
-  constructor(private readonly deps: ClientDependencies) {
-    this.file = join(deps.dataDir, 'spi-remote-hosts.json')
-    const saved = readJson(this.file) as Partial<ClientConfig> | null
-    const hosts = Array.isArray(saved?.hosts) ? saved!.hosts.filter(h => h && typeof h.id === 'string' && typeof h.hostKey === 'string' && h.address && typeof h.address.kind === 'string') : []
-    const layouts = saved?.layouts && typeof saved.layouts === 'object' ? saved.layouts : {}
-    this.config = { version: 1, hosts, layouts }
+  private readonly agentForget: ReturnType<typeof createAgentRemoteForget>
+  private readonly forgetting = new Map<string, Promise<AgentForgetResult>>()
+  constructor(private readonly deps: ClientDependencies, private readonly persistence: AgentClientPersistence, private readonly protocol: PreparedClientProtocol) {
+    this.agentForget = createAgentRemoteForget({
+      metadata: persistence.metadata,
+      state: persistence.state,
+      closeHost: async id => {
+        await persistence.closeHost?.(id)
+        const connection = this.connections.get(id)
+        await connection?.close(true)
+        if (this.connections.get(id) === connection) this.connections.delete(id)
+      },
+      forgotten: id => persistence.forgotten?.(id)
+    })
   }
 
   hosts(): RemoteHostEntry[] {
-    return this.config.hosts.map(h => {
+    return this.records().map(h => {
       const c = this.connections.get(h.id)
       return { id: h.id, name: h.name, pairedAt: h.pairedAt, connection: c?.state, detail: c?.detail, reason: c?.reason }
     })
   }
 
+  /** Prepared path only: why hosts() is empty although the pairing file exists. The file is never repaired here. */
+  pairingProblem(): 'invalid' | 'unreadable' | 'unsupported-version' | undefined {
+    const status = this.persistence.metadata.read().status
+    return status === 'invalid' || status === 'unreadable' || status === 'unsupported-version' ? status : undefined
+  }
+
+  /** Listing feeds status polls, so unusable metadata lists nothing instead of throwing; see pairingProblem(). */
+  private records(): HostRecord[] {
+    const current = this.persistence.metadata.read()
+    return current.status === 'ready' || current.status === 'missing' ? current.hosts : []
+  }
+
   host(id: string): HostRecord {
-    const host = this.config.hosts.find(h => h.id === id)
+    const hosts = this.persistence.metadata.hosts()
+    const host = hosts.find(h => h.id === id)
     if (!host) throw new Error('Unknown remote host')
     return host
   }
@@ -67,16 +89,19 @@ export class RemoteClientService {
     if (Date.now() > code.expiresAt) throw new Error('This pairing code has expired; create a new one on the host')
     const identity = this.deps.identity()
     if (bytesEqual(code.hostKey, identity.publicKey)) throw new Error('This pairing code belongs to this computer')
+    // Refuse unusable metadata BEFORE the host consumes a one-time code that could not be saved.
+    this.persistence.metadata.hosts()
     const stream = await this.deps.backend.clientTransport().connect(code.address)
     let peer: RpcPeer | null = null
     try {
       const channel = await clientHandshake(stream, { mode: 'pair', identity, hostKey: code.hostKey, psk: code.psk })
       peer = new RpcPeer(channel)
-      const { hostName } = await hello(peer, this.deps.deviceName())
+      const { hostName } = await this.protocol.hello(peer, this.deps.deviceName())
       const id = keyFingerprint(code.hostKey)
       const record: HostRecord = { id, name: hostName, hostKey: toBase64(code.hostKey), address: code.address, pairedAt: Date.now() }
-      this.config.hosts = [...this.config.hosts.filter(h => h.id !== id), record]
-      this.save()
+      // A forget already in progress must not remove the pairing that is being made now.
+      while (this.forgetting.has(id)) await this.forgetting.get(id)!.catch(() => {})
+      this.persistence.metadata.pair(record)
       this.deps.changed()
       return { id, name: hostName, pairedAt: record.pairedAt }
     } catch (error) {
@@ -88,31 +113,71 @@ export class RemoteClientService {
     }
   }
 
-  async forget(id: string): Promise<void> {
-    await this.connections.get(id)?.close(true)
-    this.connections.delete(id)
-    this.config.hosts = this.config.hosts.filter(h => h.id !== id)
-    delete this.config.layouts[id]
-    this.save()
-    this.deps.changed()
+  /** Resolves with a result only on the prepared path: pairing is gone, notices describe skipped layout cleanup. */
+  async forget(id: string): Promise<AgentForgetResult | undefined> {
+    return this.forgetPrepared(id)
+  }
+
+  private forgetPrepared(id: string): Promise<AgentForgetResult> {
+    let flight = this.forgetting.get(id)
+    if (!flight) {
+      // Marked before any hook runs, so nothing can reconnect the host while it is being forgotten.
+      flight = Promise.resolve().then(() => this.agentForget!.forget(id)).finally(() => {
+        this.forgetting.delete(id)
+        try { this.deps.changed() } catch { /* A status listener cannot undo or fail a committed removal. */ }
+      })
+      this.forgetting.set(id, flight)
+    }
+    return flight
+  }
+
+  /** Explicit later cleanup of a skipped layout; never repeats the forget. */
+  cleanupForgottenLayout(id: string): AgentForgetResult {
+    if (this.forgetting.has(id)) throw new Error('Remote host is being forgotten')
+    return this.agentForget.cleanupLayout(id)
   }
 
   /** Connected (first handshake done) connection for a remote window; reused while open. */
   async connect(id: string): Promise<RemoteConnection> {
+    this.requireConnectable(id)
     const existing = this.connections.get(id)
     if (existing && existing.state !== 'closed' && existing.state !== 'rejected') return existing
-    const connection = new RemoteConnection(this.host(id), this.deps, (address, name) => {
-      const host = this.config.hosts.find(h => h.id === id)
-      if (!host) return
-      if (address) host.address = address
-      if (name) host.name = name
-      this.save()
-    })
+    const connection: RemoteConnection = new RemoteConnection(this.host(id), this.deps, (address, name) => {
+      this.patchPairing(id, connection, address, name)
+    }, this.protocol)
     this.connections.set(id, connection)
     connection.onState(() => this.deps.changed())
     try { await connection.ready(FIRST_CONNECT_TIMEOUT_MS) }
-    catch (error) { await connection.close(false); this.connections.delete(id); this.deps.changed(); throw error }
+    catch (error) {
+      await connection.close(false)
+      // On the prepared path a failed older attempt must not unregister a newer connection.
+      if (this.connections.get(id) === connection) this.connections.delete(id)
+      this.deps.changed()
+      throw error
+    }
+    try {
+      if (this.connections.get(id) !== connection) throw new Error('Connection closed')
+      this.requireConnectable(id)
+    } catch (error) {
+      await connection.close(false)
+      if (this.connections.get(id) === connection) this.connections.delete(id)
+      throw error
+    }
     return connection
+  }
+
+  private requireConnectable(id: string): void {
+    if (this.forgetting.has(id)) throw new Error('Remote host is being forgotten')
+    this.host(id)
+  }
+
+  /** Rediscovered address or new host name. Only the registered connection may patch, and patch never inserts,
+   * so a late callback can neither resurrect a forgotten host nor overwrite a newer pairing's data.
+   */
+  private patchPairing(id: string, connection: RemoteConnection, address?: TransportAddress, name?: string): void {
+    if (this.connections.get(id) !== connection || this.forgetting.has(id) || (!address && !name)) return
+    try { this.persistence!.metadata.patch(id, { ...(address ? { address } : {}), ...(name ? { name } : {}) }) }
+    catch { this.deps.log?.('remote host details could not be saved; pairing file was not changed') }
   }
 
   async disconnect(id: string): Promise<void> {
@@ -122,19 +187,15 @@ export class RemoteClientService {
     this.deps.changed()
   }
 
-  loadLayout(id: string): LayoutState { this.host(id); return this.config.layouts[id] ?? {} }
-  saveLayout(id: string, layout: LayoutState): void {
-    this.host(id)
-    this.config.layouts[id] = layout
-    this.save()
-  }
+  /** Retired compatibility entry points fail rather than writing or falling back to old layouts. */
+  loadLayout(_id: string): never { throw new Error('Remote layouts are handled by the Agent state bridge') }
+  saveLayout(_id: string, _layout: unknown): never { throw new Error('Remote layouts are handled by the Agent state bridge') }
 
   async closeAll(): Promise<void> {
     await Promise.all([...this.connections.values()].map(c => c.close(true)))
     this.connections.clear()
   }
 
-  private save(): void { writeJsonAtomic(this.file, this.config) }
 }
 
 /**
@@ -155,6 +216,10 @@ export class RemoteConnection {
   hostName: string
   readonly hostId: string
   private peer: RpcPeer | null = null
+  private protocolHello?: RemoteProtocolHello
+  get connectionId(): string | undefined { return this.protocolHello?.connectionId }
+  get roleVersion(): number | undefined { return this.protocolHello?.roleVersion }
+  get hostEpoch(): number | undefined { return this.protocolHello?.hostEpoch }
   private stopped = false
   private timer: ReturnType<typeof setTimeout> | null = null
   private delay = RETRY_MIN_MS
@@ -166,7 +231,7 @@ export class RemoteConnection {
   private readonly firstConnect: Promise<void>
   private settleFirst!: (error?: Error) => void
 
-  constructor(private host: HostRecord, private readonly deps: ClientDependencies, private readonly update: (address?: TransportAddress, name?: string) => void) {
+  constructor(private host: HostRecord, private readonly deps: ClientDependencies, private readonly update: (address?: TransportAddress, name?: string) => void, private readonly protocol: PreparedClientProtocol) {
     this.hostId = host.id
     this.hostName = host.name
     this.firstConnect = new Promise<void>((resolve, reject) => { this.settleFirst = error => error ? reject(error) : resolve() })
@@ -188,14 +253,11 @@ export class RemoteConnection {
   invoke(channel: string, args: unknown[]): Promise<unknown> {
     const peer = this.peer
     if (!peer || this.state !== 'connected') return Promise.reject(new Error(this.state === 'rejected' ? this.detail || 'The host no longer accepts this device' : 'Not connected to the remote host; reconnecting…'))
-    return peer.call('ipc.invoke', { channel, args }).catch(error => {
-      if (error instanceof RpcDisconnected) throw new Error('The connection to the remote host was lost before it answered; the request may or may not have run')
-      throw error
-    })
+    return this.protocol.invoke(peer, channel, args, this.protocolHello!)
   }
 
   send(channel: string, args: unknown[]): void {
-    if (this.peer && this.state === 'connected') void this.peer.emit('ipc.send', { channel, args }).catch(() => {})
+    if (this.peer && this.state === 'connected') this.protocol.send(this.peer, channel, args, this.protocolHello!)
   }
 
   /** intentional=true tells the host it may close this device's terminals right away. */
@@ -243,20 +305,23 @@ export class RemoteConnection {
       if (this.stopped) { await stream.close('client closing'); return }
       const channel = await clientHandshake(stream, { mode: 'resume', identity: this.deps.identity(), hostKey })
       peer = new RpcPeer(channel)
+      let preparedHello: RemoteProtocolHello | undefined, pendingAccess: unknown
       peer.onEvent((name, data) => {
         if (name === 'remote.access') {
-          const access = (data as { access?: unknown })?.access
-          if (access === 'control' || access === 'read-only') {
-            this.access = access
-            if (this.state === 'connected') this.setState('connected', undefined, true)
-          }
+          if (!preparedHello) { pendingAccess = data; return }
+          const next = this.protocol.access(data, preparedHello)
+          if (next) { preparedHello = next; this.protocolHello = next; this.access = next.access; if (this.state === 'connected') this.setState('connected', undefined, true) }
           return
         }
-        if (name !== 'ipc.event') return
+        if (name !== 'ipc.event' || !preparedHello) return
         const { channel: target, payload } = (data ?? {}) as { channel?: unknown; payload?: unknown }
-        if (typeof target === 'string' && REMOTE_EVENT_CHANNELS.has(target)) for (const cb of this.eventListeners) cb(target, payload)
+        if (typeof target !== 'string') return
+        try { const value = this.protocol.event(target, payload, preparedHello); for (const cb of this.eventListeners) cb(target, value) } catch { /* Defense in depth. */ }
       })
-      const { hostName, access } = await hello(peer, this.deps.deviceName())
+      const response = await this.protocol.hello(peer, this.deps.deviceName())
+      preparedHello = pendingAccess ? this.protocol.access(pendingAccess, response) ?? response : response
+      this.protocolHello = preparedHello
+      const { hostName, access } = preparedHello
       this.access = access
       if (this.stopped) { await peer.close('client closing'); return }
       if (hostName !== this.hostName) { this.hostName = hostName; this.update(undefined, hostName) }

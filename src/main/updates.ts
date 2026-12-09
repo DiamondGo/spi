@@ -11,7 +11,7 @@ const MAX_OUTPUT = 2 * 1024 * 1024
 export type InstallerRunner = (args: string[], progress?: (line: string) => void) => Promise<unknown>
 
 /** Preserve a custom managed root; manual application bundles migrate without being overwritten. */
-export function updateRoot(executable: string, platform = process.platform, home = os.homedir()): string {
+export function updateRoot(executable: string, platform = process.platform, home = os.homedir(), dataHome = process.env.XDG_DATA_HOME || join(home, '.local', 'share')): string {
   let directory = dirname(executable)
   for (let i = 0; i < 12; i++) {
     try {
@@ -25,12 +25,11 @@ export function updateRoot(executable: string, platform = process.platform, home
     directory = parent
   }
   if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'sPi')
-  return join(process.env.XDG_DATA_HOME || join(home, '.local', 'share'), 'spi')
+  return join(dataHome, 'spi')
 }
 
 /** Direct relaunches do not have a CLI parent to protect the running runtime from uninstall. */
-export function trackManagedRuntime(executable = process.execPath): () => void {
-  const root = updateRoot(executable)
+export function trackManagedRuntime(executable = process.execPath, root = updateRoot(executable)): () => void {
   try {
     const marker = JSON.parse(readFileSync(join(root, '.spi-owned.json'), 'utf8'))
     if (marker.owner !== OWNER || !realpathSync(executable).startsWith(realpathSync(root) + sep + 'releases' + sep)) return () => {}

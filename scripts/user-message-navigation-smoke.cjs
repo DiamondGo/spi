@@ -1,3 +1,4 @@
+const H = require('./agent-smoke-helpers.cjs')
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 module.exports=async function({app,waitFor,pass,fill,artifacts}){
   const evaluate=expression=>app.eval(expression)
@@ -7,8 +8,8 @@ module.exports=async function({app,waitFor,pass,fill,artifacts}){
     fs.writeFileSync(path.join(artifacts,name+'-viewport.json'),JSON.stringify((await app.send('Page.getLayoutMetrics')).cssLayoutViewport))
   }
   const id=await evaluate('document.querySelector(".session-tab.active").dataset.sessionId')
-  await evaluate(`window.spi.setModel(${JSON.stringify(id)},'spi-test','fixture')`)
-  await evaluate(`window.__navSettled=0;window.spi.onPiEvent(e=>{if(e.event.type==='agent_settled')window.__navSettled++})`)
+  await H.selectModel(app,id)
+  await evaluate(`window.__navSettled=0;(()=>{const seen=new Set();window.spi.agent.onEvent(e=>{const task=e.change.type==='state'&&e.change.state.task;if(e.sessionId===${JSON.stringify(id)}&&task?.status==='settled'){const key=e.generation+':'+task.id;if(!seen.has(key)){seen.add(key);window.__navSettled++}}})})()`)
   const visible=direction=>evaluate(`!!document.querySelector('[data-action="user-question-${direction}"]')?.getClientRects().length`)
   const snapshot=()=>evaluate(`(()=>{const e=document.querySelector('.chat-view .chat-messages'),r=e.getBoundingClientRect(),padding=parseFloat(getComputedStyle(e).paddingTop),starts=[...e.querySelectorAll('[data-user-message]')].map(m=>m.getBoundingClientRect().top-r.top-e.clientTop+e.scrollTop),above=starts.map((top,i)=>({top,i})).filter(m=>m.top<e.scrollTop-2).at(-1)?.i??null,below=starts.findIndex(top=>top>=e.scrollTop+e.clientHeight);return{starts,above,below:below<0?null:below,top:e.scrollTop,height:e.clientHeight,scrollHeight:e.scrollHeight,padding}})()`)
   const sync=async()=>{await waitFor(async()=>{const s=await snapshot();return(await visible('up'))===(s.above!==null)&&(await visible('down'))===(s.below!==null)},'question arrows match viewport')}
@@ -39,7 +40,7 @@ module.exports=async function({app,waitFor,pass,fill,artifacts}){
   await sync();assert.equal(await visible('up'),true);assert.equal(await visible('down'),false)
   const last=await jump('up');assert.ok(last>=1)
   while(await visible('up'))await jump('up')
-  assert.equal((await snapshot()).top,0);assert.equal(await visible('down'),true)
+  assert.ok((await snapshot()).top<=(await snapshot()).padding+2,'first question aligns within chat padding');assert.equal(await visible('down'),true)
   pass('Up walks backward through offscreen questions without repeatedly selecting the aligned question')
   const next=await jump('down');assert.ok(next>0)
   await evaluate(`(()=>{const e=document.querySelector('.chat-view .chat-messages'),m=e.querySelectorAll('[data-user-message]')[1];e.scrollTop+=m.getBoundingClientRect().top-e.getBoundingClientRect().top-parseFloat(getComputedStyle(e).paddingTop)})()`)

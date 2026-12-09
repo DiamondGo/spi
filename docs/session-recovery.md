@@ -1,5 +1,18 @@
 # Session health and recovery / 会话健康检查与恢复
 
+## 当前 M3 标准 GUI（源码，尚未用户验收/发布）
+
+当前实现使用 backend/profile/runtime binding + generation，而不是旧 renderer 的 PiState/原生 health revision。下面版本段落保留发布历史；以本节和 [接口审计](history/m3-interface-audit.md) 为当前源码边界。
+
+- banner 和 tab 右键共用窗口内确认框，默认取消；Cancel/Escape 不触发恢复。viewer 不能检查连接或恢复；health-check 按 control 处理，因为它可能校准状态并冻结队列。
+- 恢复选定开始就封闭旧写/审批/队列交付并关闭旧代 PTY，等待旧 Pi 实际退出和输出排空，再接同一 runtime ID 的新 generation。**恢复成功或失败都不会把旧 PTY 重绑到新代**；新 PTY 只在用户显式打开时创建。隐藏终端/普通短暂断线重挂是不同路径。
+- 草稿/图片/原 Outbox 留在窗口内存，YOLO 关闭，队列暂停。缺历史时拒绝创建新对话；已提交的恢复即使原 caller 离线也完成 host 清理，不代表回滚或重放模型任务。recovery-failed 保留管理检查/重试/关闭入口。
+- transport、execution/task、compaction 与 synchronization 分开。断线时连续的小型健康元数据可显示 unresponsive→exited/healthy，但不能恢复内容游标、开启 YOLO 或吞掉 history-changed/overflow/malformed。只有明确的只读 snapshot 修复同步。
+- fresh RPC 活动可以唤醒一次只读 resync；没有后台 health 轮询，没有因 contextUsage 回显 state 而自触发的查询循环；读取失败不重放写，也不自动继续已暂停 Outbox。
+- 取消回执仅消费本次实际返回内容一次，不从快照重复恢复；请求已接受或 abort ACK 不等于外部工具都已停止。不确定交付须先核对对话和磁盘副作用。
+
+`test:agent-store` / `test:agent-projection` / `test:agent-terminal`、真实 Pi ownership 矩阵与实际 health/recovery/remote GUI 分别覆盖这些边界。只在临时 HOME/Pi/XDG/AppData 与私有显示中验证；真实配置迁移、其它平台和外部工具完全停止不作承诺。
+
 **Initially shipped in Linux desktop/npm 0.1.5; later releases retain recovery.** Existing v0.1.4 archives do not contain this feature. [Original release notes](releases/0.1.5.md).
 
 ## 0.3.4：窗口内恢复确认与状态同步
@@ -41,7 +54,7 @@
 点击 **恢复会话** 并确认后：
 
 1. 暂停并保留待发送队列，禁止新投递与旧审批；终止当前 Pi 进程，并等待实际退出，防止两个 Pi 同时写同一个会话文件。
-2. 用同一工作目录及最近已知的会话文件启动新的 Pi RPC 进程，重新等待扩展就绪，并加载已落盘的历史。保留 sPi 标签身份、草稿、草稿图片、待发送内容/图片以及独立 PTY 终端。
+2. 用同一工作目录及最近已知的会话文件启动新的 Pi RPC 进程，重新等待扩展就绪，并加载已落盘的历史。保留 sPi 标签身份、草稿、草稿图片和待发送内容/图片。**当前 M3 不保留旧 PTY**：恢复开始关闭旧代终端，新代仅显式新开。
 3. YOLO 重置为关闭。队列继续暂停；核对对话后手动选择 **继续队列**。
 4. 交付中的消息转成“交付未确认”，保留原内容，不自动重发。即便点击继续队列，也需先检查并编辑或移除失败记录。
 

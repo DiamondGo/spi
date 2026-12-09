@@ -1,5 +1,21 @@
 # Remote access and the GitHub CLI dependency / 远程访问与 gh 依赖
 
+> **当前 M3 分支注意：**正式源码已切换到标准 Agent GUI / 新持久层 / **远程 v3**，已获 [M3 用户验收](history/m3-user-acceptance.md)，尚未发布。下述 0.x 版本与 live Dev Tunnels/macOS 记录是历史证据，不能当作本轮 v3 跨平台或真实中继验收。[当前接口与证据审计](history/m3-interface-audit.md)。
+
+## 当前 M3 源码的 v3 边界
+
+- 两端都必须支持 v3；v2/版本不符在握手时拒绝，**不静默降级，不删除已有有效配对，也不要求仅因升级而重新配对**。撤销/密钥变化后的重新配对仍是独立规则。
+- 同一正式 `AgentApp` 渲染本地与远程窗口。会话/历史/目录读取/PTY 在 host；远程窗口的外观、语言与按 host 分开的布局在 client。Pi/Node 路径和本机更新只在相应电脑的本地主窗口管理，远程路径编辑器不显示，绕过界面调用也被拒绝。
+- 当前 control 连接可以调用明确列出的标准 Agent 操作。viewer 只能 list/读 snapshot/增量/订阅、查看 catalog/pins/模型/命令/用量和 host 目录名称；点击已开历史只附着，不调用 open，不创建 writer。health-check 会改变校准/冻结状态，属于 control，不是 viewer 的被动读。
+- 所有 `agent-terminal:*`（包括 get）都要求 control 和当前 owner；input/resize/ACK 还要求准确 generation、terminalId、attachmentToken。viewer 不镜像 controller PTY，同设备不同连接也不广播串流。恢复开始即关闭旧代 PTY，成功或失败都不重绑。
+- read-only 是**连接角色**，不是永久受限的访客账号：control 断开/撤销后，最早仍合法在线的 viewer 可以自动晋升。只应配对你信任可获得 host sPi 控制权的设备；目录辅助读不是共享目录沙盒，历史/工具输出也可能包含敏感内容。
+- 读/订阅/普通重连只做 list/subscribe/snapshot，不偷偷 reopen 或重放写。host 重启/绑定消失时保留不可用标签与输入，由用户显式选择重新打开/恢复。
+- 已经被 host Outbox 接受的项归 host 会话，不归原提交连接；原 caller 离线不等于取消。后台交付仍需当前合法 UI/owner/Stop/健康/能力门控；没有合格 UI 则暂停，不自动继续。直接 steer/follow-up 的立即写仍检查本次调用 lease。
+- 新布局在 client 的 `spi-agent-state.json:remote[hostId].layout`；host pins 在 host 自己的 `local.pinned`。旧 `spi-config.json` 的 layout/pinned 和 `spi-remote-hosts.json` 的 layouts 不双写。forget 先删除配对，再尽力清新布局，失败有 `layout-cleanup-skipped` 提示。
+- 未列出的频道默认拒绝：旧 session/Pi/terminal DTO、raw JSON fallback、旧 layout 写、机器路径和 `agent-state:*` 不跨 v3 网络。权限、兴趣和 owner lease 在 handler/等待后/最终发送帧再次验证，不以禁用按钮为安全边界。
+
+当前 Linux 私有显示、真实 Pi 1.7/launcher 1.8、本机确定性模型与 loopback v3 均有新证据；非 Pi/profile/无保护形状只由 fixture 证明。[完整验证范围](history/m3-step8-verification.md)。不把下面历史 Dev Tunnels 或其它平台的结果升级为 M3 通过。
+
 **Status: new in Linux desktop/npm 0.2.0 (0.1.5 and earlier do not contain it).** [Release notes](releases/0.2.0.md). Pairing, the remote window, reconnects and revocation are covered by unit tests and a two-instance GUI test, run on Linux both on a loopback relay and against the live Dev Tunnels service. macOS/Windows are unverified.
 
 **Summary (English).** Remote access lets one sPi desktop open a window onto another sPi host behind NAT/firewalls, relayed through Microsoft Dev Tunnels and end-to-end encrypted by sPi itself. **It requires the GitHub CLI (`gh`) to be installed and signed in to the same GitHub account on both machines.** Dev Tunnels rejects GitHub tokens issued to third-party OAuth Apps (`invalid_token`), but accepted the token from `gh auth token` in our tests. sPi reads that token on demand, keeps it in memory only and sends it only to the Dev Tunnels management/relay service. Local sessions do not need a GitHub account, `gh` or Dev Tunnels. From 0.3.2, desktop version checks contact the public GitHub release API without credentials.
@@ -100,7 +116,7 @@ sPi 不会借用 VS Code 或 `devtunnel` CLI 的应用身份（Client ID），�
 
 **远程窗口的行为：**
 
-- **和本地窗口一样**：远程窗口与本地窗口使用同一套界面。会话、文件浏览、Pi 进程和终端都运行在 host 上，Node.js 路径等设置也是 host 上的。
+- **和本地窗口一样**：远程窗口与本地窗口使用同一套界面，会话、文件浏览、Pi 进程和终端都在 host 上。当前 M3 中 Pi/Node 路径只能在 host 的本地主窗口修改，不在远程窗口编辑；外观/语言则属于 client。
 - **断线时**：窗口顶部显示"连接已断开，正在重新连接"。期间的操作会立即失败，不会排队，也不会在重连后自动重放。
 - **重连后**：窗口自动从 host 重新加载会话内容。如果断开时间不长，终端也会恢复。
 - **按电脑区分的设置**：外观、语言、退出确认和窗口布局属于每台电脑自己。远程窗口的布局按 host 分别保存在 client 上。
@@ -127,7 +143,8 @@ sPi 不会借用 VS Code 或 `devtunnel` CLI 的应用身份（Client ID），�
 |---|---|
 | `spi-remote-identity.json` | 本机的 X25519 私钥。先用系统凭据存储加密再写入：macOS 用钥匙串，Windows 用 DPAPI，Linux 用 GNOME Keyring 或 KWallet |
 | `spi-remote-host.json` | 是否开启托管、隧道 ID 和端口、已配对设备的公钥和名称 |
-| `spi-remote-hosts.json` | 已配对的 host：公钥、名称、隧道地址，以及每个 host 的远程窗口布局 |
+| `spi-remote-hosts.json` | 已配对 host 的公钥、名称、隧道地址；M3 保留旧布局字段但不再写新布局 |
+| `spi-agent-state.json` | M3 新状态：本机布局/置顶及 client 按 host 区分的远程布局；不含私钥、GitHub token 或 Pi/Node 可执行路径 |
 
 这些文件里没有 GitHub token。Linux 上如果没有可用的系统密钥环，Electron 只能明文保存密钥（`basic_text`），这种情况下 sPi 拒绝开启远程访问，并在设置里说明原因。删除这些文件会清除配对关系，需要重新配对。
 
@@ -167,7 +184,7 @@ sPi 不会借用 VS Code 或 `devtunnel` CLI 的应用身份（Client ID），�
   - 分帧、篡改检测、配对码、RPC；
   - gh 读取逻辑：使用假的命令执行器，不会运行真实的 `gh`；
   - host 的鉴权，以及断线重连和撤销。
-- `npm run test:remote-smoke`：启动两个互相隔离的 sPi 实例，通过本机回环中继完成配对、远程会话、远程终端、断线重连、host 重启和撤销。需要 Xvfb；没有安装时，可以用 `SPI_XVFB_BINARY` 指定 Xvfb 程序的路径。
+- `npm run test:remote-smoke`：当前源码启动相互隔离的 host/client/observer Electron 实例，以真实 Pi + 标准 Agent/v3 通过回环中继验证配对、远程会话/终端、viewer、断线重连、host off/on、撤销与晋升；同时拒绝旧 native/v2/layout-write 旁路。需要 Xvfb；没有安装时，可以用 `SPI_XVFB_BINARY` 指定 Xvfb 程序的路径。
 - `npm run test:remote-live`：同一套 GUI 测试走真实的 Dev Tunnels 服务，使用本机已登录的 gh 账号，会在该账号下临时创建隧道。回环测试里的"中继断线"步骤在这里跳过，改为测试"隧道被删除后 host 自动新建、client 自动找回"。测试结束时删除隧道并确认已删除；中途失败也会尝试删除，删不掉时会提示去手动删除带 `spi-remote` 标签的隧道。token 只在内存中使用，不打印、不写入文件。
 - **测试模式**（两种模式都只在未打包的开发版本中生效，发布版会忽略这个变量；测试模式下密钥以明文保存在测试用的临时 profile 里，不使用系统密钥环）：
   - `SPI_TEST_REMOTE=loopback`：把中继换成本机 127.0.0.1，不联系 Dev Tunnels，也不读取 gh 的 token。

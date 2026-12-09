@@ -132,6 +132,13 @@ async function sanitizeRuntime(resources){
   }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 }
 function copyRuntime(from,to){fs.cpSync(from,to,{recursive:true,dereference:false,verbatimSymlinks:true})}
+function assertRuntimeResources(resources,entry){
+  if(!fs.existsSync(entry))throw Error('Incomplete runtime: executable missing')
+  for(const name of ['spi-permission-extension.mjs','spi-pi-context-protocol.mjs']){
+    const file=path.join(resources,name)
+    if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())throw Error('Incomplete runtime: '+name+' missing')
+  }
+}
 async function archive(){
   const cfg=config(), args=process.argv, from=path.resolve(args[args.indexOf('--from')+1]||''), t=args[args.indexOf('--target')+1]
   if(!args.includes('--from')||!args.includes('--target')||!KNOWN_TARGETS.includes(t))throw Error('archive --from DIR --target PLATFORM-ARCH')
@@ -142,7 +149,7 @@ async function archive(){
     copyRuntime(from,appDir)
     const entry=t.startsWith('darwin')?'app/sPi.app/Contents/MacOS/sPi':t.startsWith('win32')?'app/sPi.exe':'app/spi'
     const resources=t.startsWith('darwin')?path.join(appDir,'sPi.app/Contents/Resources'):path.join(appDir,'resources')
-    if(!fs.existsSync(path.join(stage,entry))||!fs.existsSync(path.join(resources,'spi-permission-extension.mjs')))throw Error('Incomplete runtime')
+    assertRuntimeResources(resources,path.join(stage,entry))
     // The in-app updater runs this standalone installer (resources/spi-installer.cjs); it must be
     // the exact build produced by `prepare`, never a stale or missing copy.
     const bundledInstaller=path.join(resources,'spi-installer.cjs'), preparedInstaller=path.join(release,'spi-installer.cjs')
@@ -201,4 +208,4 @@ function manifest(options={}){
 }
 function manifestOptions(args){const at=args.indexOf('--source-sha');return {release:args.includes('--release'),sourceSha:at>=0?args[at+1]:undefined}}
 if(require.main===module)(async()=>{const cmd=process.argv[2];if(cmd==='prepare')await prepare();else if(cmd==='archive')await archive();else if(cmd==='manifest')manifest(manifestOptions(process.argv));else throw Error('prepare | archive | manifest [--release --source-sha SHA]')})().catch(e=>{console.error(e.message);process.exitCode=1})
-module.exports={RELEASE_TARGETS,config,prepare,archive,manifest,sanitizeRuntime,keepPty,stripMacDebug,copyRuntime,restoreUnpackedModes,NATIVE_ADDONS}
+module.exports={RELEASE_TARGETS,config,prepare,archive,manifest,sanitizeRuntime,keepPty,stripMacDebug,copyRuntime,restoreUnpackedModes,assertRuntimeResources,NATIVE_ADDONS}

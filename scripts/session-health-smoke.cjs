@@ -1,9 +1,10 @@
+const H = require('./agent-smoke-helpers.cjs')
 // Actual Electron + Pi, on a private display with an isolated loopback model.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descendants}) {
   if(process.platform!=='linux') throw new Error('Signal-fault smoke currently requires Linux')
   const id=await app.eval(`document.querySelector('.session-tab.active').dataset.sessionId`), key=JSON.stringify(id)
-  const state=()=>app.eval(`window.spi.getState(${key})`),queue=()=>app.eval(`window.spi.getPendingMessages(${key})`)
+  const state=()=>H.binding(app,id),queue=async()=>{const target=await H.target(app,id);const event=await app.eval(`window.__smokeEvents.findLast(e=>e.sessionId===${key}&&e.generation===${target.generation}&&e.change.type==='queue')?.change.queue`);return event??(await H.snapshot(app,id)).queue}
   const send=async text=>{await fill(app,text);await waitFor(()=>app.eval('!document.querySelector(".btn-send").disabled'),'send enabled');await app.eval('document.querySelector(".btn-send").click()')}
   const capture=async name=>{const image=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,name+'.png'),Buffer.from(image.data,'base64'))}
   const prompt=JSON.stringify({tool:'read',input:{path:path.join(workspace,'smoke.txt')}})
@@ -31,13 +32,13 @@ module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descend
     await waitFor(()=>app.eval(`!!document.querySelector('.context-menu')`),'session menu')
     await app.eval(`Array.from(document.querySelectorAll('.context-menu button')).find(b=>b.textContent==='检查连接').click()`)
   }
-  await app.eval(`window.spi.setModel(${key},'spi-test','fixture')`)
+  await H.selectModel(app,id)
   await send(prompt)
   await waitFor(()=>app.eval(`document.body.textContent.includes('SPI_FIXTURE_DONE')&&!document.querySelector('.btn-stop')`),'seed history saved')
-  const file=(await state()).sessionFile;assert.ok(fs.existsSync(file))
+  const file=(await state()).identity.reference?.locator;assert.ok(fs.existsSync(file))
   assert.equal(await app.eval(`document.querySelectorAll('.session-health').length`),0)
   await manualCheck()
-  await waitFor(()=>app.eval(`window.__smokeEvents.some(e=>e.event.type==='spi_session_health'&&e.event.health.status==='healthy')`),'manual healthy probe')
+  await waitFor(()=>app.eval(`window.__smokeEvents.some(e=>e.change.type==='state'&&e.change.state.transport.status==='healthy')`),'manual healthy probe')
   assert.equal(await app.eval(`document.querySelectorAll('.session-health').length`),0)
   pass('normal working sessions have no health banner; manual checks remain in the session context menu')
   await app.eval(`window.spi.updateAppSettings({language:'en'})`)
@@ -57,7 +58,7 @@ module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descend
   await send('SPI_HEALTH_HANG')
   await waitFor(()=>app.eval(`!!document.querySelector('.btn-stop')`),'isolated model request stalled')
   const pids=ownedPi();assert.equal(pids.length,1);const old=pids[0]
-  const healthCount=()=>app.eval(`window.__smokeEvents.filter(e=>e.event.type==='spi_session_health').length`)
+  const healthCount=()=>app.eval(`window.__smokeEvents.filter(e=>e.change.type==='state').length`)
   const before=await healthCount()
   process.kill(old,'SIGSTOP')
   // No polling, including while busy: merely waiting past the old 15s interval does nothing.
@@ -77,7 +78,7 @@ module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descend
   const screenshot=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,'session-health-unresponsive.png'),Buffer.from(screenshot.data,'base64'))
 
   process.kill(old,'SIGCONT')
-  await app.eval(`window.spi.renameSession({sessionId:${key}},'RPC activity restored')`)
+  await H.agent(app,'rename',{target:await H.target(app,id),name:'RPC activity restored'})
   await waitFor(()=>app.eval(`document.querySelectorAll('.session-health').length===0`),'fresh RPC work clears old warning')
   assert.equal((await queue()).paused,true);assert.equal((await queue()).items.length,1)
   await capture('health-resumed-no-banner')
@@ -87,7 +88,7 @@ module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descend
   await manualCheck()
   await waitFor(()=>app.eval(`document.querySelector('.session-health')?.textContent.includes('Pi RPC 未响应')`),'manual context-menu check detects a new failure',15000)
   assert.equal(await app.eval(`document.querySelectorAll('.session-health').length`),1)
-  const recoveryEvents=()=>app.eval(`window.__smokeEvents.filter(e=>e.event.type==='spi_session_health'&&e.event.health.status==='recovering').length`)
+  const recoveryEvents=()=>app.eval(`window.__smokeEvents.filter(e=>e.change.type==='state'&&e.change.state.transport.status==='recovering').length`)
   const recoveriesBefore=await recoveryEvents(),queueBefore=await queue()
   await openRecovery()
   assert.equal(await app.eval(`document.activeElement.textContent`),'取消')
@@ -117,7 +118,7 @@ module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descend
   await recover()
   assert.equal(await recoveryEvents(),recoveriesBefore+1)
   assert.equal(await app.eval(`document.querySelector('.session-tab.active').dataset.sessionId`),id)
-  assert.equal((await state()).sessionFile,file)
+  assert.equal((await state()).identity.reference?.locator,file)
   assert.equal(await app.eval(`document.querySelector('.input-bar textarea').value`),'SPI_UNSENT_DRAFT')
   assert.equal((await queue()).items.length,1);assert.equal((await queue()).paused,true)
   assert.ok(await app.eval(`document.body.textContent.includes('SPI_FIXTURE_DONE')`))
@@ -125,13 +126,14 @@ module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descend
   pass('UI recovery kills the stopped writer, restores original history/identity and preserves paused outbox/draft')
 
   const pending=(await queue()).items[0]
-  await app.eval(`window.spi.cancelPendingMessage(${key},${JSON.stringify(pending.id)},${pending.revision})`)
+  await H.agent(app,'cancelMessage',{target:await H.target(app,id),messageId:pending.id,revision:pending.revision})
+  const settledBefore=await app.eval(`window.__smokeEvents.filter(e=>e.change.type==='state'&&e.change.state.task?.status==='settled').length`)
   await send(prompt)
-  await waitFor(()=>app.eval(`!document.querySelector('.btn-stop')&&document.body.textContent.includes('SPI_FIXTURE_DONE')`),'recovered session usable')
+  await waitFor(()=>app.eval(`window.__smokeEvents.filter(e=>e.change.type==='state'&&e.change.state.task?.status==='settled').length>${settledBefore}&&!document.querySelector('.btn-stop')`),'new recovered task actually settled')
   const next=ownedPi()[0];process.kill(next,'SIGKILL')
   await waitFor(()=>app.eval(`document.querySelector('.session-health')?.textContent.includes('Pi 进程已退出')`),'unexpected exit retained tab')
-  assert.equal(await app.eval(`document.querySelectorAll('.session-tab').length`),1)
-  await recover(true);assert.equal((await state()).sessionFile,file)
+  assert.equal(await app.eval(`document.querySelectorAll(${JSON.stringify(require('./agent-smoke-helpers.cjs').liveTabs)}).length`),1)
+  await recover(true);assert.equal((await state()).identity.reference?.locator,file)
   assert.equal(await app.eval(`document.querySelectorAll('.session-health').length`),0)
   pass('context-menu recovery uses the same real confirmation and restores an unexpectedly exited session')
   process.kill(ownedPi()[0],'SIGKILL')
@@ -139,12 +141,12 @@ module.exports=async function({app,waitFor,pass,fill,workspace,artifacts,descend
   const backup=file+'.recovery-fixture';fs.renameSync(file,backup)
   try{
     await openRecovery();await click('.session-recovery-dialog button','确定恢复')
-    await waitFor(()=>app.eval(`document.querySelector('.session-recovery-dialog [role="alert"]')?.textContent.includes('会话文件尚未保存或已丢失')`),'visible recovery failure without closing dialog')
+    await waitFor(()=>app.eval(`document.querySelector('.session-recovery-dialog [role="alert"]')?.textContent.includes('当前无法执行此操作')`),'visible recovery failure without closing dialog')
     assert.ok(await app.eval(`!document.querySelector('.session-recovery-dialog button[type="submit"]').disabled`))
   }finally{fs.renameSync(backup,file)}
   await click('.session-recovery-dialog button','确定恢复')
   await waitFor(()=>app.eval(`!document.querySelector('.session-recovery-dialog')&&!document.querySelector('.session-health')`),'recovery retry succeeds after fixture file restored',30000)
-  assert.equal((await state()).sessionFile,file)
+  assert.equal((await state()).identity.reference?.locator,file)
   assert.equal(app.errors.length,0,JSON.stringify(app.errors))
   pass('recovery failure stays visible in the dialog, remains retryable and clears only after successful recovery')
 }

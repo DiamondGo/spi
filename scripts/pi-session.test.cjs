@@ -1,10 +1,8 @@
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),ts=require('typescript'),Module=require('node:module'),{EventEmitter}=require('node:events')
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{EventEmitter}=require('node:events')
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spi-session-process-test-'))
 let child
-const source=path.resolve(__dirname,'../src/main/pi/piSession.ts'),mod=new Module(path.join(tmp,'session.cjs'),module);mod.paths=module.paths
-mod.require=n=>n==='child_process'?{spawn(){child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdin=new EventEmitter();child.stdin.write=()=>true;child.kill=()=>true;return child}}:n==='./piInvocation'?{piInvocation:(command,args,env)=>({command,args,env})}:require(n)
-mod._compile(ts.transpileModule(fs.readFileSync(source,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,source)
-const {PiSession}=mod.exports
+const load=require('./fixtures/source-module-loader.cjs').createSourceLoader(path.resolve(__dirname,'..'),tmp,module)
+const {PiRuntime:PiSession}=load('src/main/agents/backends/pi/runtime.ts',{'child_process':{spawn(){child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdin=new EventEmitter();child.stdin.write=()=>true;child.kill=()=>true;return child}},'./invocation':{piInvocation:(command,args,env)=>({command,args,env})}})
 ;(async()=>{
   const a=new PiSession('fixture','/fixture',undefined,'/fixture/pi','/fixture/ext','token');let exits=0;a.onExit=()=>exits++
   const pending=a.sendCommand('get_state');child.stderr.emit('data',Buffer.from("env: 'no"));child.stderr.emit('data',Buffer.from("de': No such file or directory\n"));child.emit('exit',127,null)
@@ -23,7 +21,7 @@ const {PiSession}=mod.exports
   console.log('PASS asynchronous pipe-write errors retire the command without waiting for timeout')
   const g=new PiSession('fixture','/fixture',undefined,'/fixture/pi','/fixture/ext','token');const process=child;let killSent=false;process.kill=signal=>{assert.equal(signal,'SIGKILL');killSent=true;return true}
   let terminated=false;const termination=g.terminate().then(()=>{terminated=true});await new Promise(r=>setImmediate(r));assert.equal(killSent,true);assert.equal(terminated,false)
-  process.emit('exit',null,'SIGKILL');await termination;assert.equal(g.hasExited,true);await g.terminate()
+  process.emit('exit',null,'SIGKILL');await new Promise(r=>setImmediate(r));assert.equal(terminated,false);process.stdout.emit('end');await termination;assert.equal(g.hasExited,true);await g.terminate()
   console.log('PASS force recovery waits for actual process exit, including a stopped process, and is idempotent after exit')
   console.log('RESULT PASS 7 process/RPC diagnostic checks')
 })().catch(e=>{console.error(e);process.exitCode=1})

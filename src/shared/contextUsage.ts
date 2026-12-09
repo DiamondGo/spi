@@ -10,12 +10,8 @@ export function contextUsageFromStats(stats: unknown): ContextUsage | null {
   return { tokens, contextWindow: usage.contextWindow, percent: tokens / usage.contextWindow * 100 }
 }
 
-export const MAX_COMPACTION_INSTRUCTION_LENGTH = 16_000
-export function compactionInstructions(value: unknown): string | undefined {
-  if (value === undefined) return undefined
-  if (typeof value !== 'string' || value.length > MAX_COMPACTION_INSTRUCTION_LENGTH || value.includes('\0')) throw new Error('Invalid compaction instructions (maximum 16000 characters)')
-  return value.trim() || undefined
-}
+// Legacy renderer/Pi imports retain their path; normalization itself is backend-neutral.
+export { MAX_COMPACTION_INSTRUCTION_LENGTH, compactionInstructions } from './agent/compaction'
 
 export function compactionFailure(error: unknown): Error {
   const text = error instanceof Error ? error.message : ''

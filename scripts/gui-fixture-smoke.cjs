@@ -59,6 +59,12 @@ module.exports=async function(context){
   fs.writeFileSync(wrapper,`#!/bin/sh\nexec env PI_CODING_AGENT_DIR=${sh(agent)} ${sh(pi)} --no-extensions --extension ${sh(provider)} --extension ${sh(approvals)}${compactionArgs} "$@"\n`,{mode:0o700})
   const configFile=path.join(profile,'spi-config.json'),config=JSON.parse(fs.readFileSync(configFile));config.piPath=wrapper;fs.writeFileSync(configFile,JSON.stringify(config))
   let launchOptions
+  // Real GUI history actions use a linked flat custom root: raw Pi paths differ from catalog/pin identities.
+  if(process.argv.includes('--session-actions')){
+    const target=path.join(artifacts,'dotfiles/history-real'),alias=path.join(artifacts,'custom-history-中文')
+    fs.mkdirSync(target,{recursive:true});fs.symlinkSync(target,alias,process.platform==='win32'?'junction':'dir')
+    launchOptions={env:{PI_CODING_AGENT_SESSION_DIR:alias}}
+  }
   if(process.argv.includes('--runtime-env')){
     const sparse=path.join(artifacts,'desktop-bin'),nodeBin=path.join(artifacts,'login-node-bin'),loginShell=path.join(artifacts,'login-shell')
     fs.mkdirSync(sparse);fs.mkdirSync(nodeBin)
@@ -85,6 +91,6 @@ module.exports=async function(context){
     const suite=process.argv.includes('--app-updates')?'app-updates-smoke.cjs':process.argv.includes('--context-usage')?'context-usage-smoke.cjs':process.argv.includes('--question-navigation')?'user-message-navigation-smoke.cjs':process.argv.includes('--remote')?'remote-smoke.cjs':process.argv.includes('--session-actions')?'session-actions-smoke.cjs':process.argv.includes('--session-recovery')?'session-recovery-smoke.cjs':process.argv.includes('--session-health')?'session-health-smoke.cjs':process.argv.includes('--runtime-env')?'runtime-env-smoke.cjs':process.argv.includes('--terminal')?'terminal-smoke.cjs':process.argv.includes('--settings')?'settings-smoke.cjs':process.argv.includes('--extension-ui')?'extension-ui-smoke.cjs':process.argv.includes('--workspace-ui')?'workspace-ui-smoke.cjs':'yolo-smoke.cjs'
     await require('./'+suite)({...context,app,hashes,before,launchOptions,namingRequests})
     assert.deepEqual(hashes(),before);assert.deepEqual(errors,[])
-  }catch(error){if(app&&!app.exited){try{fs.writeFileSync(path.join(artifacts,'gui-failure.json'),JSON.stringify(await app.eval('(async()=>({yolo:await window.spi.getYoloState(),events:window.__smokeEvents,body:document.body.innerText}))()')))}catch{}}throw error}
+  }catch(error){if(app&&!app.exited){try{fs.writeFileSync(path.join(artifacts,'gui-failure.json'),JSON.stringify(await app.eval('(async()=>{const list=await window.spi.agent.list();return{agentSnapshots:list.ok?await Promise.all(list.value.map(b=>window.spi.agent.snapshot({sessionId:b.sessionId,generation:b.generation}))):list,controls:[...document.querySelectorAll("[data-control]")].map(e=>({control:e.dataset.control,disabled:e.disabled})),events:window.__smokeEvents,body:document.body.innerText}})()')))}catch{}}throw error}
   finally{await stop(app);server.closeAllConnections();await new Promise(r=>server.close(r))}
 }

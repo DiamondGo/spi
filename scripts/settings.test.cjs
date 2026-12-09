@@ -11,9 +11,9 @@ function compile(relative) {
   return ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
 }
 function load(relative) {
-  const filename = path.join(tmp, path.basename(relative, '.ts') + '.cjs')
-  fs.writeFileSync(filename, compile(relative))
-  return require(filename)
+  const original=path.join(root,relative),filename=path.join(tmp,relative.replaceAll('/','_')+'.cjs'),mod=new Module(filename,module)
+  mod.paths=module.paths;mod.require=name=>name.startsWith('.')&&fs.existsSync(path.resolve(path.dirname(original),name)+'.ts')?load(path.relative(root,path.resolve(path.dirname(original),name)+'.ts')):require(name)
+  mod._compile(compile(relative),filename);return mod.exports
 }
 const { SettingsStore, themeChrome } = load('src/main/settings.ts')
 const { QuitController } = load('src/main/quitController.ts')
@@ -54,12 +54,13 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
   let dialogOptions, resolveDialog, dialogCalls = 0, stopped = 0, keyringChecks = 0
   class Manager {
     size = 1
-    constructor(_pi, policy) { this.policy = policy }
+    constructor(_pi, policy) { this.policy = policy; this.yolo = policy }
     async open() { this.policy.open('owned'); this.policy.ready('owned'); return { sessionId: 'owned', state: {} } }
+    setYoloEnabled(id, enabled) { this.policy.setEnabled(id, enabled) }
     closeAll() { stopped++ }
   }
   const electron = {
-    app, screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] }, BrowserWindow: Window, ipcMain: { handle: (name, callback) => handlers.set(name, callback), on() {} }, nativeTheme: {},
+    app, screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] }, BrowserWindow: Window, ipcMain: { handle: (name, callback) => handlers.set(name, callback), on() {}, removeHandler: name => handlers.delete(name), removeListener() {} }, nativeTheme: {},
     dialog: { showMessageBox: (...args) => { dialogCalls++; dialogOptions = args.at(-1); return new Promise(resolve => { resolveDialog = resolve }) } }
   }
   const filename = path.join(tmp, 'main-test.cjs')
@@ -68,6 +69,21 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
   mod.paths = module.paths
   mod.require = name => {
     if (name === 'electron') return electron
+    if (name === './applicationCore') {
+      const filename=path.join(tmp,'applicationCore.cjs'),core=new Module(filename,module);core.filename=filename;core.paths=module.paths;core.require=mod.require
+      core._compile(compile('src/main/applicationCore.ts'),filename);return core.exports
+    }
+    if (name === './applicationServices') return { createApplicationServices(paths) {
+      const legacy=load('src/main/config/legacyGuiConfig.ts').createLegacyGuiConfig(paths.userData)
+      const services={...legacy,...load('src/main/agents/backends/pi/launcher.ts').createPiLauncher(legacy),
+        createPiSessionHistory: config => load('src/main/agents/backends/pi/sessionHistory.ts').createPiSessionHistory({...config,context:()=>({platform:process.platform,home:paths.home,cwd:paths.home,agentDirectory:path.join(paths.home,'.pi','agent')})}),
+        ...require('node:path'),realpathSync:fs.realpathSync,mkdirSync:fs.mkdirSync,readdir:require('node:fs/promises').readdir,randomUUID:require('node:crypto').randomUUID}
+      for(const dependency of ['./settings','./windowState','./quitController','./updates','./launchRequests','./terminalManager','../shared/i18n','./agents/backends/pi/piAgentBackend','./agents/agentManager','./pi/yolo','./api/registry','./remote/backend','./remote/identity','./remote/hostService','./remote/clientService'])Object.assign(services,mod.require(dependency))
+      for(const file of ['agents/agentWorkspace','remote/agentHostProtocol','remote/agentClientProtocol','config/agentStateStore','config/agentBootstrap','config/agentRemoteMetadata','remote/agentProtocol'])Object.assign(services,load('src/main/'+file+'.ts'))
+      Object.assign(services,load('src/shared/agent/bootstrap.ts'))
+      services.findPi=async()=>'/test/pi'
+      return services
+    } }
     if (name === './settings') return { SettingsStore, themeChrome }
     if (name === './windowState') return { loadWindowState: load('src/main/windowState.ts').loadWindowState, trackWindowState() {} }
     if (name === './pi/sessionFiles') return load('src/main/pi/sessionFiles.ts')
@@ -79,15 +95,23 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
     if (name === './launchRequests') return load('src/main/launchRequests.ts')
     if (name === './terminalManager') return { TerminalManager: class {} }
     if (name === '../shared/i18n') return { translate }
-    if (name === './pi/piFinder') return { findPi: async () => '/test/pi' }
-    if (name === './pi/piManager') return { PiManager: Manager }
+    if (name === './agents/agentApi') return load('src/main/agents/agentApi.ts')
+    if (name === './agents/backends/pi/discoveryCache') return load('src/main/agents/backends/pi/discoveryCache.ts')
+    if (name === './agents/agentManager') return load('src/main/agents/agentManager.ts')
+    if (name === './agents/backends/pi/piAgentBackend') return { PiAgentBackend: class {
+      agentBackendId = 'pi'; profiles = [{ id: 'default' }]; ownedSessionIds = () => ['owned']
+      constructor(options) {
+        const native = new Manager(options.piPath, options.yolo)
+        const { createPiManagedOperations } = load('src/main/agents/backends/pi/managedOperations.ts')
+        options.manager.registerBackend(this, createPiManagedOperations(native))
+      }
+    } }
     if (name === './pi/yolo') return load('src/main/pi/yolo.ts')
     if (name === './pi/sessionScanner') return {}
     if (name === './api/registry') return load('src/main/api/registry.ts')
-    if (name === './remote/protocol') return load('src/main/remote/protocol.ts')
     if (name === './remote/backend') return { DevTunnelsBackend: class { kind = 'devtunnels' }, LoopbackBackend: class { kind = 'loopback' } }
     if (name === './remote/identity') return { electronSecretStorage: () => ({ problem: () => { keyringChecks++; return 'no keyring in this test' } }), loadOrCreateIdentity() { throw Error('unused') } }
-    if (name === './remote/hostService') return { RemoteHostService: class { connectedDevices = 0; snapshot() { return { enabled: false, state: 'off', devices: [] } } resume() {} broadcast() {} sendToOwner() {} async stop() {} } }
+    if (name === './remote/hostService') return { RemoteHostService: class { connectedDevices = 0; snapshot() { return { enabled: false, state: 'off', devices: [] } } resume() {} async stop() {} } }
     if (name === './remote/clientService') return { RemoteClientService: class { hosts() { return [] } async closeAll() {} } }
     return require(name)
   }
@@ -104,14 +128,11 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
   assert.equal(await handlers.get('remote:check-storage')({}), 'no keyring in this test')
   assert.equal(keyringChecks, 1, 'explicit settings inspection still checks credential protection')
   await handlers.get('settings:update')({}, { language, confirmOnExit, theme: 'light' })
-  await handlers.get('session:open')({}, { cwd: '/test' })
+  assert.equal(handlers.has('session:open'),false)
   assert.equal(handlers.has('permissions:get'), false); assert.equal(handlers.has('permissions:mode'), false)
-  assert.deepEqual(handlers.get('yolo:get')(), { sessions: { owned: { enabled: false, ready: true } } })
-  handlers.get('yolo:set')({}, 'owned', true); assert.equal(handlers.get('yolo:get')().sessions.owned.enabled, true)
-  assert.throws(() => handlers.get('yolo:set')({}, 'owned', 'all'), /boolean/)
-  handlers.get('yolo:set')({}, 'owned', false)
+  assert.equal(handlers.has('yolo:get'), false); assert.equal(handlers.has('yolo:set'), false)
   const win = windows[0]
-  for (const name of ['sessions:rename', 'sessions:delete', 'sessions:generate-name']) await assert.rejects(handlers.get(name)({sender:{isDestroyed:()=>false}},{}),/application window/)
+  for (const name of ['sessions:rename', 'sessions:delete', 'sessions:generate-name']) assert.equal(handlers.has(name),false)
   win.emit('ready-to-show')
   if (placement) { assert.equal(win.maximized, true); for (const key of ['x','y','width','height']) assert.equal(win.options[key], placement.bounds[key]); assert.equal(win.shown,true) }
   if (process.platform === 'linux') assert.equal(app.desktopName, 'spi.desktop')

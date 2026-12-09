@@ -11,7 +11,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spi-remote-unit-'))
 const bundle = path.join(root, 'node_modules/.cache/spi-remote-test/remote.cjs')
 esbuild.buildSync({
   stdin: {
-    contents: ['noise', 'transport', 'secure', 'rpc', 'pairing', 'protocol', 'githubCli', 'identity', 'stateFile', 'backend', 'hostService', 'clientService', 'devTunnels']
+    contents: ['noise', 'transport', 'secure', 'rpc', 'pairing','agentProtocol','agentHostProtocol','agentClientProtocol','../agents/agentManager','../config/agentRemoteMetadata','../config/agentStateStore','githubCli', 'identity', 'stateFile', 'backend', 'hostService', 'clientService', 'devTunnels']
       .map(name => `export * from './${name}'`).join('\n') + "\nexport { ApiRegistry } from '../api/registry'",
     resolveDir: path.join(root, 'src/main/remote'), loader: 'ts'
   },
@@ -63,6 +63,7 @@ function memoryPair(transform = chunk => [chunk]) {
   })
   return [stream(a, b, true), stream(b, a, false)]
 }
+const deferredPromise = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 const splitInto = size => chunk => { const parts = []; for (let i = 0; i < chunk.length; i += size) parts.push(chunk.slice(i, i + size)); return parts }
 
 function serverPolicy(identity, extra = {}) {
@@ -99,25 +100,14 @@ async function tcpProxy(targetPort) {
 
 function hostHarness(dir, identity, extra = {}) {
   const api = new R.ApiRegistry()
-  const calls = [], sends = [], gone = []
-  api.handle('ping', (caller, value) => { calls.push({ caller, value }); return { owner: caller.owner, kind: caller.kind, value } })
-  api.handle('local:only', () => 'never', { remote: false })
-  api.handle('session:open', () => ({ sessionId: 'opened-session' }))
-  api.handle('session:get-state', (_caller, id) => ({ id }))
-  api.handle('session:context-usage', () => ({ tokens: 250, contextWindow: 1000, percent: 25 }))
-  api.handle('sessions:live', () => [{ sessionId: 'opened-session', cwd: '/workspace' }])
-  api.handle('hang', () => new Promise(() => {}))
-  api.on('terminal:ack', (caller, ...args) => sends.push({ caller, args }))
-  const host = new R.RemoteHostService({
-    dataDir: dir, backend: extra.backend ?? new R.LoopbackBackend(), identity: () => identity, hostName: () => 'Host A',
-    invoke: (channel, caller, args) => api.invoke(channel, caller, args),
-    send: (channel, caller, args) => api.send(channel, caller, args),
-    ownerGone: owner => gone.push(owner), changed() {}
-  })
-  return { host, calls, sends, gone }
+  const gone=[]
+  const manager=new R.AgentManager(), remote=R.createAgentHostProtocol({api,manager,hostEpoch:1,release(){},detachTerminal(){}})
+  api.handle('agent:list',()=>({ok:true,value:[]}))
+  const host=new R.RemoteHostService({dataDir:dir,backend:extra.backend??new R.LoopbackBackend(),identity:()=>identity,hostName:()=> 'Host A',ownerGone:owner=>gone.push(owner),changed(){}},remote.protocol)
+  return {host,gone}
 }
-function clientHarness(dir, identity, backend = new R.LoopbackBackend()) {
-  return new R.RemoteClientService({ dataDir: dir, backend, identity: () => identity, deviceName: () => 'Laptop\u0007   B', changed() {} })
+function clientHarness(dir,identity,backend=new R.LoopbackBackend()){
+  return R.createAgentRemoteClient({dataDir:dir,backend,identity:()=>identity,deviceName:()=> 'Laptop\u0007   B',changed(){}},{metadata:R.createAgentRemoteMetadata(dir),state:R.createAgentStateStore(dir)})
 }
 const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code); return R.encodePairingCode({ ...decoded, address: { ...decoded.address, port } }) }
 
@@ -174,6 +164,32 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
     assert.ok(Buffer.from(first).equals(Buffer.from(big))); assert.deepEqual([...second], [9, 9, 9]); assert.equal(third.length, 0)
     assert.ok(client.bytesSent > big.length); assert.equal(client.queuedBytes, 0)
     await assert.rejects(client.send(new Uint8Array(32 * 1024 * 1024 + 1)), /too large/)
+  })
+
+  await check('non-object RPC frames and throwing listeners close or survive cleanly; the receiver never rejects unhandled', async () => {
+    for (const frame of ['null', '42', '"text"', '[]']) {
+      const { client, server } = await pairedChannels()
+      const peer = new R.RpcPeer(server), pending = peer.call('remote.hello', {}).then(() => 'resolved', error => error.name)
+      await client.send(new TextEncoder().encode(frame))
+      assert.equal(await server.closed, 'malformed RPC message', frame)
+      await peer.done; assert.equal(peer.closed, true); assert.equal(await pending, 'RpcDisconnected')
+    }
+    const { client, server } = await pairedChannels()
+    const peer = new R.RpcPeer(server), seen = []
+    peer.onEvent(() => { throw Error('listener failure') }); peer.onEvent(name => seen.push(name))
+    for (const name of ['first', 'second']) await client.send(new TextEncoder().encode(JSON.stringify({ t: 'evt', name })))
+    for (let i = 0; i < 50 && seen.length < 2; i++) await new Promise(r => setTimeout(r, 10))
+    assert.deepEqual(seen, ['first', 'second']); assert.equal(peer.closed, false); await peer.close()
+  })
+
+  await check('requests beyond the concurrency limit are refused at once; a peer that leaves replies unread is disconnected', async () => {
+    const { client, server } = await pairedChannels(), gate = deferredPromise()
+    const host = new R.RpcPeer(server, { slow: () => gate.promise, quick: () => 'ok' }, { maxConcurrentRequests: 2, maxQueuedBytes: 1024 }), caller = new R.RpcPeer(client)
+    const slow = [caller.call('slow'), caller.call('slow')]
+    await assert.rejects(caller.call('slow'), /too many concurrent requests/)
+    gate.resolve('done'); assert.deepEqual(await Promise.all(slow), ['done', 'done']); assert.equal(await caller.call('quick'), 'ok')
+    server.queuedBytes = 4096 // Simulate replies the peer has not read.
+    await assert.rejects(caller.call('quick'), /remote connection lost/); assert.equal(await server.closed, 'connection too slow'); assert.equal(host.closed, true)
   })
 
   await check('a single flipped ciphertext bit closes the channel instead of resynchronising', async () => {
@@ -334,37 +350,7 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
     await assert.rejects(R.getTunnelOrNull({ getTunnel: async () => { throw forbidden } }, { tunnelId: 'x', clusterId: 'y' }), /Forbidden/)
   })
 
-  await check('pi event slimming drops the quadratic partial message and keeps the delta', () => {
-    const event = { sessionId: 's', event: { type: 'message_update', message: { big: 'x'.repeat(1000) }, assistantMessageEvent: { type: 'text_delta', delta: 'hi', partial: { big: 1 } } } }
-    assert.deepEqual(R.slimPiEvent(event), { sessionId: 's', event: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'hi' } } })
-    assert.equal(event.event.message.big.length, 1000, 'input is not mutated')
-    const other = { sessionId: 's', event: { type: 'agent_end', messages: [1] } }
-    assert.equal(R.slimPiEvent(other), other)
-  })
-
-  await check('outbox coalesces tool updates per tool call, lets tool end supersede them, and sheds a peer that cannot keep up', async () => {
-    const peer = fakeOutboxPeer()
-    const outbox = new R.PeerOutbox(peer, () => {})
-    const update = (id, n) => ({ sessionId: 's', event: { type: 'tool_execution_update', toolCallId: id, partialResult: n } })
-    for (let n = 1; n <= 5; n++) outbox.emit('pi:event', update('a', n))
-    outbox.emit('pi:event', update('b', 1))
-    outbox.emit('sessions:changed', undefined)
-    assert.equal(peer.sent.length, 1, 'non-tool events pass straight through')
-    await delay(300)
-    assert.deepEqual(peer.sent.slice(1).map(p => [p.payload.event.toolCallId, p.payload.event.partialResult]), [['a', 5], ['b', 1]])
-    outbox.emit('pi:event', update('a', 6))
-    outbox.emit('pi:event', { sessionId: 's', event: { type: 'tool_execution_end', toolCallId: 'a' } })
-    await delay(300)
-    assert.deepEqual(peer.sent.slice(3).map(p => p.payload.event.type), ['tool_execution_end'])
-    outbox.close()
-
-    const slow = fakeOutboxPeer(); let overflowed = 0
-    const shed = new R.PeerOutbox(slow, () => overflowed++)
-    slow.channel.queuedBytes = 65 * 1024 * 1024
-    shed.emit('sessions:changed', undefined); shed.emit('sessions:changed', undefined)
-    assert.equal(overflowed, 1); assert.equal(slow.sent.length, 0)
-  })
-
+  // Progress coalescing, slow peers and final-send fencing are exercised by test:agent-v3.
   await check('handler registry blocks local-only handlers for remote callers and refuses duplicates', () => {
     const api = new R.ApiRegistry()
     api.handle('a', (caller, x) => [caller.kind, x])
@@ -397,10 +383,10 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
     assert.throws(() => R.loadOrCreateIdentity(file, storage), /damaged/)
   })
 
-  await check('host and client over loopback: pair once, authorize calls, route events by session interest', async () => {
+  await check('host and client over loopback: pair once, negotiate v3 and release the device on disconnect', async () => {
     const hostId = R.generateKeyPair(), deviceId = R.generateKeyPair()
     const hostDir = fs.mkdtempSync(path.join(tmp, 'host-')), clientDir = fs.mkdtempSync(path.join(tmp, 'client-'))
-    const { host, calls, sends, gone } = hostHarness(hostDir, hostId)
+    const { host, gone } = hostHarness(hostDir, hostId)
     assert.throws(() => host.createPairingCode(), /not online/)
     await host.setEnabled(true)
     assert.equal(host.snapshot().state, 'online')
@@ -441,150 +427,36 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
     const connection = await client.connect(entry.id)
     assert.equal(connection.state, 'connected')
     const owner = 'remote:' + R.keyFingerprint(deviceId.publicKey)
-    assert.deepEqual(await connection.invoke('ping', [7]), { owner, kind: 'remote', value: 7 })
-    assert.equal(calls[0].caller.deviceId, R.keyFingerprint(deviceId.publicKey))
-    await assert.rejects(connection.invoke('local:only', []), /Unavailable operation/)
-    await assert.rejects(connection.invoke('ping', new Array(9).fill(0)), /Invalid remote call/)
-    connection.send('terminal:ack', ['s', 't', 1])
-    await waitFor('send', () => sends.length === 1); assert.equal(sends[0].caller.owner, owner)
-    assert.equal(host.connectedDevices, 1)
-    await waitFor('connected flag', () => host.snapshot().devices[0].connected)
-
-    const events = []
-    connection.onEvent((channel, payload) => events.push({ channel, payload }))
-    host.broadcast('pi:event', { sessionId: 'opened-session', event: { type: 'agent_start' } })
-    host.broadcast('sessions:changed', undefined)
-    host.broadcast('settings:changed', { theme: 'x' })
-    await waitFor('sessions:changed', () => events.some(e => e.channel === 'sessions:changed'))
-    assert.ok(!events.some(e => e.channel === 'pi:event'), 'no pi events for sessions the device never opened')
-    assert.ok(!events.some(e => e.channel === 'settings:changed'), 'per-machine events are not applied remotely')
-    await connection.invoke('session:open', [{}])
-    await connection.invoke('session:get-state', ['watched-session'])
-    host.broadcast('pi:event', { sessionId: 'opened-session', event: { type: 'message_update', message: { huge: 1 }, assistantMessageEvent: { type: 'text_delta', delta: 'a', partial: {} } } })
-    host.broadcast('pi:event', { sessionId: 'watched-session', event: { type: 'agent_end' } })
-    host.broadcast('pi:event', { sessionId: 'other-session', event: { type: 'agent_end' } })
-    host.sendToOwner(owner, 'terminal:event', { kind: 'data' })
-    host.sendToOwner('remote:someone-else', 'terminal:event', { kind: 'wrong' })
-    await waitFor('pi events', () => events.filter(e => e.channel === 'pi:event').length === 2 && events.some(e => e.channel === 'terminal:event'))
-    await delay(50)
-    const pi = events.filter(e => e.channel === 'pi:event')
-    assert.deepEqual(pi.map(e => e.payload.sessionId), ['opened-session', 'watched-session'])
-    assert.equal(pi[0].payload.event.message, undefined); assert.equal(pi[0].payload.event.assistantMessageEvent.partial, undefined)
-    assert.deepEqual(events.filter(e => e.channel === 'terminal:event').map(e => e.payload.kind), ['data'])
+    assert.equal(connection.access,'control'); assert.ok(connection.connectionId)
+    assert.deepEqual(await connection.invoke('agent:list',[]),{ok:true,value:[]})
+    await assert.rejects(connection.peer.call('remote.hello',{deviceName:'Old peer',protocol:2}),/incompatible/)
+    assert.equal(host.connectedDevices,1)
 
     await client.disconnect(entry.id)
     await waitFor('bye releases terminals immediately', () => gone.includes(owner))
     await waitFor('peer gone', () => host.connectedDevices === 0)
     assert.deepEqual(client.hosts().map(h => h.name), ['Host A'])
-    client.saveLayout(entry.id, { sessions: [] }); assert.deepEqual(client.loadLayout(entry.id), { sessions: [] })
+    assert.throws(()=>client.saveLayout(entry.id,{sessions:[]}),/Agent state bridge/);assert.throws(()=>client.loadLayout(entry.id),/Agent state bridge/)
     await client.forget(entry.id)
-    assert.deepEqual(client.hosts(), []); assert.throws(() => client.loadLayout(entry.id), /Unknown remote host/)
+    assert.deepEqual(client.hosts(), []); assert.throws(() => client.loadLayout(entry.id), /Agent state bridge/)
     await host.stop()
   })
 
-  await check('relay drops: calls fail fast and are never replayed, the client reconnects with a resync, terminals survive the grace period', async () => {
-    const hostId = R.generateKeyPair(), deviceId = R.generateKeyPair()
-    const { host, calls, gone } = hostHarness(fs.mkdtempSync(path.join(tmp, 'host-')), hostId)
+  await check('relay drops preserve the device on v3 reconnect, but disabling the host releases it',async()=>{
+    const hostKey=R.generateKeyPair(), deviceKey=R.generateKeyPair()
+    const {host,gone}=hostHarness(fs.mkdtempSync(path.join(tmp,'host-')),hostKey)
     await host.setEnabled(true)
-    const { code } = host.createPairingCode()
-    const proxy = await tcpProxy(R.decodePairingCode(code).address.port)
-    const client = clientHarness(fs.mkdtempSync(path.join(tmp, 'client-')), deviceId)
-    const entry = await client.pair(rewritePort(code, proxy.port))
-    const connection = await client.connect(entry.id)
-    const states = []
-    connection.onState(resync => states.push([connection.state, resync]))
-    const inFlight = connection.invoke('hang', [])
-    await delay(50)
-    proxy.drop()
-    await assert.rejects(inFlight, /may or may not have run/)
-    await waitFor('reconnecting', () => connection.state === 'reconnecting')
-    await assert.rejects(connection.invoke('ping', [1]), /Not connected/)
-    await waitFor('reconnected', () => connection.state === 'connected', 8000)
-    assert.deepEqual(states.at(-1), ['connected', true])
-    assert.ok(!gone.length, 'an unintentional drop keeps the device terminals for the grace period')
-    const before = calls.length
-    assert.equal((await connection.invoke('ping', [2])).value, 2)
-    assert.equal(calls.length, before + 1, 'nothing was replayed')
-
-    await host.setEnabled(false)
-    await waitFor('host restart noticed', () => connection.state === 'reconnecting')
-    assert.ok(gone.includes('remote:' + R.keyFingerprint(deviceId.publicKey)), 'stopping the host releases remote terminals')
-    await host.setEnabled(true)
-    await waitFor('reconnected after host restart', () => connection.state === 'connected', 8000)
-    await client.closeAll(); await host.stop(); await proxy.close()
-  })
-
-  await check('legacy clients cannot initialize or obtain write access on a role-enforcing host', async () => {
-    const hostIdentity = R.generateKeyPair()
-    const { host, calls } = hostHarness(fs.mkdtempSync(path.join(tmp, 'legacy-host-')), hostIdentity)
-    let peer
-    try {
-      await host.setEnabled(true)
-      const code = R.decodePairingCode(host.createPairingCode().code)
-      const stream = await new R.LoopbackTransport().connect(code.address)
-      const channel = await R.clientHandshake(stream, { mode: 'pair', identity: R.generateKeyPair(), hostKey: hostIdentity.publicKey, psk: code.psk })
-      peer = new R.RpcPeer(channel)
-      await assert.rejects(peer.call('remote.hello', { deviceName: 'Old client', protocol: 1 }), /incompatible/)
-      await assert.rejects(peer.call('ipc.invoke', { channel: 'ping', args: [1] }), /not initialized/)
-      assert.equal(calls.length, 0)
-      assert.equal(host.snapshot().devices.filter(d => d.access === 'control').length, 0)
-    } finally { await peer?.close(); await host.stop() }
-  })
-
-  await check('one remote controller, fail-closed read-only viewers, FIFO promotion and no reconnect takeover', async () => {
-    const { host, calls, sends } = hostHarness(fs.mkdtempSync(path.join(tmp, 'lease-host-')), R.generateKeyPair())
-    const clientDirs = Array.from({ length: 3 }, () => fs.mkdtempSync(path.join(tmp, 'lease-client-')))
-    const identities = clientDirs.map(() => R.generateKeyPair())
-    const clients = clientDirs.map((dir, i) => clientHarness(dir, identities[i]))
-    try {
-      await host.setEnabled(true)
-      const entries = [], connections = []
-      for (const client of clients) {
-        entries.push(await client.pair(host.createPairingCode().code))
-        connections.push(await client.connect(entries.at(-1).id))
-      }
-      const [a, b, c] = connections
-      assert.deepEqual(connections.map(c => c.access), ['control', 'read-only', 'read-only'])
-      assert.equal(host.snapshot().devices.filter(d => d.access === 'control').length, 1)
-      const results = await Promise.allSettled(connections.map(c => c.invoke('ping', [42])))
-      assert.deepEqual(results.map(r => r.status), ['fulfilled', 'rejected', 'rejected'])
-      assert.equal(calls.length, 1)
-      const duplicateClient = clientHarness(clientDirs[0], identities[0])
-      clients.push(duplicateClient)
-      const duplicate = await duplicateClient.connect(entries[0].id)
-      assert.equal(duplicate.access, 'read-only', 'a second connection with the controller device key is still read-only')
-      for (const viewer of [b, c, duplicate]) {
-        for (const channel of ['session:open', 'session:compact', 'session:prompt', 'session:abort', 'session:answer-ui', 'session:set-model', 'yolo:set', 'terminal:open', 'terminal:attach', 'terminal:close', 'messages:submit', 'messages:cancel', 'sessions:delete', 'node:set-path', 'future:unknown']) {
-          await assert.rejects(viewer.invoke(channel, []), /read-only/)
-        }
-        await assert.rejects(viewer.invoke('terminal:ack', []), /read-only/)
-        viewer.send('terminal:ack', ['blocked'])
-      }
-      a.send('terminal:ack', ['allowed'])
-      await waitFor('controller send', () => sends.length === 1)
-      assert.deepEqual(sends[0].args, ['allowed'])
-      const events = []
-      b.onEvent((channel, payload) => events.push({ channel, payload }))
-      assert.deepEqual(await b.invoke('sessions:live', []), [{ sessionId: 'opened-session', cwd: '/workspace' }])
-      assert.deepEqual(await b.invoke('session:get-state', ['opened-session']), { id: 'opened-session' })
-      assert.deepEqual(await b.invoke('session:context-usage', ['opened-session']), { tokens: 250, contextWindow: 1000, percent: 25 })
-      host.broadcast('pi:event', { sessionId: 'opened-session', event: { type: 'agent_start' } })
-      await waitFor('viewer sees live events', () => events.some(e => e.channel === 'pi:event'))
-      await clients[0].disconnect(entries[0].id)
-      await waitFor('oldest viewer promoted', () => b.access === 'control')
-      assert.equal(c.access, 'read-only')
-      await b.invoke('ping', [43])
-      const reconnected = await clients[0].connect(entries[0].id)
-      assert.equal(reconnected.access, 'read-only', 'reconnection must not steal control')
-      host.revoke(host.snapshot().devices.find(d => d.access === 'control').id)
-      await waitFor('revoked controller replaced', () => c.access === 'control')
-      assert.equal(reconnected.access, 'read-only')
-      assert.equal(host.snapshot().devices.filter(d => d.access === 'control').length, 1)
-      await c.invoke('ping', [44])
-    } finally {
-      await Promise.all(clients.map(c => c.closeAll()))
-      await host.stop()
-    }
+    const client=clientHarness(fs.mkdtempSync(path.join(tmp,'client-')),deviceKey)
+    try{
+      const entry=await client.pair(host.createPairingCode().code), connection=await client.connect(entry.id)
+      const previous=connection.connectionId, peer=connection.peer
+      await peer.close('test transport loss')
+      await waitFor('new v3 connection',()=>connection.state==='connected'&&connection.connectionId!==previous,8000)
+      assert.deepEqual(gone,[])
+      assert.equal((await connection.invoke('agent:list',[])).ok,true)
+      await host.setEnabled(false)
+      assert.deepEqual(gone, ['remote:' + R.keyFingerprint(deviceKey.publicKey)])
+    }finally{await client.closeAll();await host.stop()}
   })
 
   await check('revoking a device disconnects it and the client ends in rejected after repeated refusals', async () => {
@@ -614,7 +486,7 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
       new R.RpcPeer(channel, { 'remote.hello': () => ({ protocol: serverVersion, hostName: 'Incompatible' }) })
     })
     const code = R.encodePairingCode({ address: listener.address, hostKey: hostId.publicKey, psk, expiresAt: Date.now() + 60_000 })
-    for (const version of [99, 1, R.PROTOCOL_VERSION]) {
+    for (const version of [99, 1, R.AGENT_PROTOCOL_VERSION]) {
       serverVersion = version
       await assert.rejects(clientHarness(fs.mkdtempSync(path.join(tmp, 'client-')), R.generateKeyPair()).pair(code), /incompatible sPi version/)
     }

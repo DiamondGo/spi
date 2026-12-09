@@ -1,11 +1,12 @@
+const H = require('./agent-smoke-helpers.cjs')
 // Real GUI verification of the two-state YOLO contract; no external model/profile.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,profile,artifacts,hashes,before}){
-  const evaluate=expression=>app.eval(expression),snapshot=()=>evaluate('window.spi.getYoloState()')
+  const evaluate=expression=>app.eval(expression),snapshot=()=>H.automationSessions(app)
   let id=Object.keys((await snapshot()).sessions)[0]
   const active=()=>evaluate(`document.querySelector('.session-tab.active')?.dataset.sessionId`)
-  const settled=n=>waitFor(()=>evaluate(`window.__smokeEvents.slice(${n}).some(e=>e.sessionId===${JSON.stringify(id)}&&e.event.type==='agent_settled')`),'local fixture settled',15000)
-  const start=async(tool,input)=>{const n=await evaluate('window.__smokeEvents.length');await evaluate(`window.spi.sendPrompt(${JSON.stringify(id)},${JSON.stringify(JSON.stringify({tool,input}))},'normal')`);return n}
+  const settled=n=>waitFor(()=>evaluate(`(()=>{const active=new Set();return window.__smokeEvents.slice(${n}).some(e=>{const task=e.change.type==='state'&&e.change.state.task;if(e.sessionId!==${JSON.stringify(id)}||!task)return false;if(task.status==='active')active.add(task.id);return task.status==='settled'&&active.has(task.id)})})()`),'local fixture settled',15000)
+  const start=async(tool,input)=>{const n=await evaluate('window.__smokeEvents.length');await H.submit(app,id,JSON.stringify({tool,input}));return n}
   const toggle=async enabled=>{await waitFor(async()=>{const current=(await snapshot()).sessions[id].enabled;return evaluate(`(()=>{const e=document.querySelector('input[data-control="yolo"]');return e&&!e.disabled&&e.checked===${current}})()`)},'YOLO control ready');await evaluate(`(()=>{const e=document.querySelector('input[data-control="yolo"]');if(e.checked!==${enabled})e.click()})()`);await waitFor(async()=>(await snapshot()).sessions[id].enabled===enabled&&await evaluate(`document.querySelector('input[data-control="yolo"]').checked===${enabled}`),'YOLO synchronized')}
   const capture=async name=>{const image=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,name+'.png'),Buffer.from(image.data,'base64'))}
   assert.deepEqual((await snapshot()).sessions[id],{enabled:false,ready:true})
@@ -16,14 +17,14 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,profi
   assert.equal(await evaluate(`typeof window.spi.getPermissions`),'undefined')
   pass('header has two selectors and one unchecked YOLO switch, without the old Permissions API/panel')
 
-  await evaluate(`window.spi.setModel(${JSON.stringify(id)},'spi-test','fixture')`)
+  await H.selectModel(app,id)
   const normal=path.join(workspace,'normal-pi-approved.txt')
   let n=await start('write',{path:normal,content:'PI_APPROVED_WITH_YOLO_OFF'});await settled(n)
   assert.equal(fs.readFileSync(normal,'utf8'),'PI_APPROVED_WITH_YOLO_OFF')
   assert.equal(await evaluate(`!!document.querySelector('.permission-request,.dialog-card:not(.answered)')`),false)
   pass('YOLO off does not add an sPi approval: a Pi-approved write runs directly')
 
-  const command=async policy=>{const n=await evaluate('window.__smokeEvents.length');await evaluate(`window.spi.sendPrompt(${JSON.stringify(id)},${JSON.stringify('/fixture-policy '+policy)},'normal')`);await waitFor(()=>evaluate(`window.__smokeEvents.slice(${n}).some(e=>e.event.message===${JSON.stringify('SPI_POLICY:'+policy)})`),'Pi fixture policy '+policy)}
+  const command=async policy=>{const n=await evaluate('window.__smokeEvents.length');await H.command(app,id,'/fixture-policy',policy);await waitFor(()=>evaluate(`window.__smokeEvents.slice(${n}).some(e=>e.change.type==='notification'&&e.change.notification.message===${JSON.stringify('SPI_POLICY:'+policy)})`),'Pi fixture policy '+policy)}
   await command('bypass');n=await start('bash',{command:'printf SPI_EXT_PI_BYPASS'});await settled(n)
   assert.equal(await evaluate(`document.querySelectorAll('[data-auto-approved="true"]').length`),0)
   assert.equal(await evaluate(`document.querySelectorAll('.dialog-card:not(.answered)').length`),0)
@@ -48,11 +49,11 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,profi
   await evaluate(`document.querySelector('.session-tab[data-session-id="${first}"]').click()`)
   assert.equal(await evaluate(`document.querySelector('input[aria-label="YOLO"]').checked`),true)
   await evaluate(`document.querySelector('.session-tab[data-session-id="${peer}"] .session-tab-close').click()`)
-  await waitFor(async()=>Object.keys((await snapshot()).sessions).length===1,'peer closed');await toggle(false)
+  await waitFor(async()=>(await H.agent(app,'list')).length===1,'peer closed');await toggle(false)
   pass('YOLO is isolated per tab; switching and closing a peer do not change the first session')
 
   const title='YOLO 开关：长标题保持单行，模型与思考选择器不挤占开关。'.repeat(4)
-  await evaluate(`window.spi.sendPrompt(${JSON.stringify(id)},${JSON.stringify('/spi-title '+title)},'normal')`)
+  await H.command(app,id,'/spi-title',title)
   await waitFor(()=>evaluate(`document.querySelector('.tb-name').textContent===${JSON.stringify(title)}`),'long title')
   for(const [width,height]of [[1280,800],[900,640]]){
     await app.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false})
@@ -61,13 +62,15 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,profi
     await capture('yolo-header-'+width)
     await toggle(true);await capture('yolo-header-on-'+width);await toggle(false)
   }
-  await app.send('Emulation.clearDeviceMetricsOverride');await evaluate(`window.spi.sendPrompt(${JSON.stringify(id)},'/spi-title','normal')`)
+  await app.send('Emulation.clearDeviceMetricsOverride');await H.command(app,id,'/spi-title')
   await require('./sidebar-layout-smoke.cjs')({app,waitFor,pass,artifacts})
   pass('YOLO remains visible and non-draggable in the 40px ellipsized title bar at 1280/900px')
 
   await require('./extension-ui-smoke.cjs')({app,waitFor,pass,workspace,artifacts,hashes,before})
   id=await require('./session-dedup-smoke.cjs')({app,waitFor,pass,fill,workspace,currentId:id})
-  await toggle(true);await waitFor(()=>evaluate('window.spi.loadLayout().then(x=>x.sessions.length===1)'),'layout saved')
+  await toggle(true)
+  const savedKey=H.rowKey((await H.binding(app,id)).identity.reference)
+  await waitFor(async()=> (await H.layout(app)).sessions?.some(entry=>entry.reference&&H.rowKey(entry.reference)===savedKey),'active history reference saved')
   await stop(app);app=await launch();id=Object.keys((await snapshot()).sessions)[0]
   assert.ok(id);assert.equal((await snapshot()).sessions[id].enabled,false);assert.equal(await evaluate(`document.querySelector('input[aria-label="YOLO"]').checked`),false)
   assert.deepEqual(hashes(),before);assert.equal(app.errors.length,0,JSON.stringify(app.errors))

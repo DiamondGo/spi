@@ -151,6 +151,12 @@ export class TerminalManager {
     entry.pty.resume()
     return snapshot
   }
+  /** Keep bounded history/PTY ownership, but no stream/ACK privilege survives a lost attachment. */
+  detach(sessionId: string, terminalId: string, owner: string): void {
+    const entry = this.owned(sessionId, terminalId, owner)
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.timer = undefined; entry.attached = false; entry.waiting = 0; entry.pending = ''; entry.pty.pause()
+  }
   write(sessionId: string, terminalId: string, owner: string, data: string): void {
     const entry = this.owned(sessionId, terminalId, owner)
     if (typeof data !== 'string' || data.length > 64 * 1024) throw new Error('Invalid terminal input')

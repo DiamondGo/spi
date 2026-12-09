@@ -4,15 +4,15 @@ module.exports=async function({app,waitFor,pass,fill,artifacts}){
  const id=await evaluate('document.querySelector(".session-tab.active").dataset.sessionId')
  const records=()=>{const file=path.join(artifacts,'compactions.jsonl');return fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[]}
  const capture=async name=>{const shot=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,name+'.png'),Buffer.from(shot.data,'base64'))}
- await evaluate(`window.spi.setModel(${JSON.stringify(id)},'spi-test','fixture')`)
- await evaluate(`window.__contextSettled=0;window.spi.onPiEvent(e=>{if(e.event.type==='agent_settled')window.__contextSettled++})`)
+ const H=require('./agent-smoke-helpers.cjs');await H.selectModel(app,id)
+ await evaluate(`window.__contextSettled=0;(()=>{const seen=new Set();window.spi.agent.onEvent(e=>{const task=e.change.type==='state'&&e.change.state.task;if(e.sessionId===${JSON.stringify(id)}&&task?.status==='settled'){const key=e.generation+':'+task.id;if(!seen.has(key)){seen.add(key);window.__contextSettled++}}})})()`)
  await waitFor(()=>evaluate(`!!document.querySelector('${button}') && !document.querySelector('${button}').disabled`),'context control ready')
  const geo=await evaluate(`(()=>{const a=document.querySelector('.tb-thinking').closest('.tb-choice').getBoundingClientRect(),b=document.querySelector('${button}').getBoundingClientRect();return{thinkingRight:a.right,contextLeft:b.left}})()`)
  assert.ok(geo.contextLeft>=geo.thinkingRight)
  await evaluate(`document.querySelector('${button}').click()`)
- await waitFor(()=>evaluate(`document.querySelector('.context-error')?.textContent.includes('too small')`),'empty-session error')
+ await waitFor(()=>evaluate(`document.querySelector('[data-error-kind="operation"]')?.textContent.includes('当前无法执行此操作')`),'empty-session error')
  assert.equal(records().length,0)
- await evaluate(`document.querySelector('.context-error button').click()`)
+ await evaluate(`document.querySelector('[data-error-notice] button').click()`)
  pass('context indicator sits to the right of Thinking; empty compaction fails safely without a prompt')
 
  const send=async n=>{
@@ -22,7 +22,7 @@ module.exports=async function({app,waitFor,pass,fill,artifacts}){
   await waitFor(()=>evaluate(`window.__contextSettled>${before}`),'fixture reply settled',60000)
  }
  await send(1);await send(2)
- const usage=await evaluate(`window.spi.getContextUsage(${JSON.stringify(id)})`)
+ const usage=await H.agent(app,'contextUsage',await H.target(app,id))
  assert.ok(usage&&typeof usage.percent==='number')
  // The indicator intentionally coalesces reply/settled events for 150ms. A nonempty
  // value can still be the previous reply's estimate on faster native runners.
@@ -43,13 +43,13 @@ module.exports=async function({app,waitFor,pass,fill,artifacts}){
  pass('left click runs one default compact RPC, preserves draft, shows summary and never invents zero usage')
 
  await send(3);await send(4)
- const rightClick=async()=>{const r=await evaluate(`(()=>{const r=document.querySelector('${button}').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);await app.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'right',clickCount:1,...r});await app.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'right',clickCount:1,...r});await waitFor(()=>evaluate(`!!document.querySelector('[role="menuitem"]')`),'context menu');await evaluate(`document.querySelector('[role="menuitem"]').click()`);await waitFor(()=>evaluate(`!!document.querySelector('#compaction-instructions')`),'instruction dialog')}
+ const rightClick=async()=>{const r=await evaluate(`(()=>{const r=document.querySelector('${button}').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);await app.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'right',clickCount:1,...r});await app.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'right',clickCount:1,...r});await waitFor(()=>evaluate(`!!document.querySelector('[role="menuitem"]')`),'context menu');await evaluate(`document.querySelector('[role="menuitem"]').click()`);await waitFor(()=>evaluate(`!!document.querySelector('#agent-compaction-instructions')`),'instruction dialog')}
  await rightClick()
  await evaluate(`document.querySelector('.compaction-dialog button[type="button"]').click()`)
  assert.equal(records().length,1)
  await rightClick()
  const instructions='保留关键决策和 TODO。\n/compact is literal instruction data'
- await evaluate(`(()=>{const e=document.querySelector('#compaction-instructions');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(instructions)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+ await evaluate(`(()=>{const e=document.querySelector('#agent-compaction-instructions');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(instructions)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`)
  await capture('context-compaction-instructions')
  await evaluate(`document.querySelector('.compaction-dialog button[type="submit"]').click()`)
  await waitFor(()=>evaluate(`document.querySelector('.compaction-summary')?.textContent.includes('保留关键决策') && !document.querySelector('${button}').disabled`),'custom compaction',60000)

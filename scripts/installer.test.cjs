@@ -18,9 +18,9 @@ const cliFile=fromSource?path.join(root,'packages/pi-spi/lib/installer.cjs'):pat
 const api=require(cliFile), platform=process.platform+'-'+process.arch
 const routes=new Map(),dynamic=new Map(),requests=[];let count=0
 async function check(name,fn){await fn();console.log('PASS',name);count++}
-async function fixture(v,helper){
+async function fixture(v,helper,entry='#!/bin/sh\nexec '+JSON.stringify(process.execPath)+' "$@"\n'){
   const dir=path.join(tmp,'fixture-'+v);fs.mkdirSync(path.join(dir,'app/resources'),{recursive:true})
-  fs.writeFileSync(path.join(dir,'app/spi'),'#!/bin/sh\nexec '+JSON.stringify(process.execPath)+' "$@"\n',{mode:0o755})
+  fs.writeFileSync(path.join(dir,'app/spi'),entry,{mode:0o755})
   fs.writeFileSync(path.join(dir,'app/resources/spi-permission-extension.mjs'),'// deterministic test fixture\n')
   fs.writeFileSync(path.join(dir,'app/resources/icon.png'),Buffer.from('89504e470d0a1a0a','hex'))
   if(helper!==undefined)fs.writeFileSync(path.join(dir,'app/resources/spi-installer.cjs'),helper)
@@ -306,6 +306,17 @@ const server=http.createServer((req,res)=>{requests.push({url:req.url,accept:req
   const {execFile}=require('node:child_process')
   process.env.SPI_RELEASE_API_URL=process.env.SPI_RELEASE_BASE_URL+'/api/latest'
   const run=(args,env={})=>new Promise(resolve=>execFile(process.execPath,[cliFile,...args],{env:{...process.env,...env},timeout:60000},(error,stdout,stderr)=>resolve({code:error?(error.code??1):0,stdout,stderr})))
+  await check('spi --cwd preserves a directory with spaces and starts the selected runtime outside dev mode',async()=>{
+    const candidate=await fixture('9.0.1',undefined,'#!/bin/sh\n[ -z "$ELECTRON_RUN_AS_NODE$ELECTRON_VITE_DEV_SERVER_URL" ] || exit 42\nprintf "%s\\n" "$#" "$1"\n')
+    const o={...opts(),version:candidate.v,archive:candidate.archive,manifest:candidate.manifest},cwd=path.join(tmp,'launch cwd with spaces')
+    fs.mkdirSync(cwd);await api.install(o)
+    const env={SPI_INSTALL_ROOT:o.installDir,ELECTRON_RUN_AS_NODE:'1',ELECTRON_VITE_DEV_SERVER_URL:'http://127.0.0.1:1'}
+    const launched=await run(['--cwd',cwd],env)
+    assert.equal(launched.code,0,launched.stderr)
+    assert.equal(launched.stdout,`1\n--cwd=${cwd}\n`)
+    assert.notEqual((await run(['--cwd',path.join(cwd,'missing')],env)).code,0)
+    assert.deepEqual(fs.readdirSync(path.join(o.installDir,'.running')),[])
+  })
   const layout=t=>t.startsWith('darwin')?{entry:'app/sPi.app/Contents/MacOS/sPi',permissionExtension:'app/sPi.app/Contents/Resources/spi-permission-extension.mjs'}:t.startsWith('win32')?{entry:'app/sPi.exe',permissionExtension:'app/resources/spi-permission-extension.mjs'}:{entry:'app/spi',permissionExtension:'app/resources/spi-permission-extension.mjs'}
   const desc=(v,t,over={})=>({file:'spi-'+v+'-'+t+(t.startsWith('linux')?'.tar.gz':'.zip'),size:1234,sha256:'a'.repeat(64),...layout(t),...(t.startsWith('linux')?{minGlibc:'2.35'}:{}),...over})
   const manifestOf=(v,targets,extra={})=>({schemaVersion:1,version:v,targets,...extra})

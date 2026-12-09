@@ -1,7 +1,9 @@
 import type { AppLanguage } from './types'
+import { agentEnglish } from './agent/i18n'
 
 // Only sPi-owned UI text is translated. Prompts, model output, paths and extension text stay verbatim.
 const english: Record<string, string> = {
+  ...agentEnglish,
   '隐藏终端': 'Hide terminal', '粘贴': 'Paste', '全选': 'Select all', '清屏': 'Clear terminal',
   '重命名会话': 'Rename session', 'AI 生成名称': 'Suggest name with AI', '删除会话': 'Delete session',
   '会话名称': 'Session name', '保存名称': 'Save name', '处理中…': 'Working…', '移入回收站': 'Move to trash',
@@ -34,7 +36,7 @@ const english: Record<string, string> = {
   'sPi 更新': 'sPi updates', '检查更新': 'Check for updates', '下载并安装': 'Download and install', '重试安装': 'Retry installation',
   '重启生效': 'Restart to apply', '重启并更新 sPi': 'Restart and update sPi',
   '确定重启以使用新版本吗？': 'Restart to use the new version?',
-  '请先保存草稿并结束任务；重启会关闭所有本机窗口、Pi 会话和终端，未发送的草稿会丢失。已保存的历史、设置及配对保留。': 'Save drafts and finish tasks first. Restart closes all local windows, Pi sessions and terminals; unsent drafts will be lost. Saved history, preferences and pairings are retained.',
+  '请先保存草稿并结束任务；重启会关闭所有本机窗口、Agent 会话和终端，未发送的草稿会丢失。已保存的历史、设置及配对保留。': 'Save drafts and finish tasks first. Restart closes all local windows, Agent sessions and terminals; unsent drafts will be lost. Saved history, preferences and pairings are retained.',
   '正在安装更新，请完成后再退出。': 'An update is being installed. Please wait until it finishes before quitting.',
   '请在本机主窗口管理 sPi 更新。': 'Manage sPi updates from the local main window.',
   '当前版本：{version} · {target}': 'Current version: {version} · {target}',
@@ -131,7 +133,9 @@ const english: Record<string, string> = {
   '参数': 'Arguments', '输出（{count} 字符）': 'Output ({count} characters)', '未识别事件': 'Unrecognized event',
   '取消': 'Cancel', '已取消': 'Cancelled', '是': 'Yes', '否': 'No', '确定': 'OK', '(空)': '(Empty)', '复制': 'Copy', '已复制': 'Copied',
   '思考级别 → {level}': 'Thinking level → {level}', '上下文压缩开始（{reason}）': 'Context compaction started ({reason})',
-  '上下文压缩结束': 'Context compaction finished', '自动重试 {attempt}/{max}：{message}': 'Retry {attempt}/{max}: {message}',
+  '上下文压缩结束': 'Context compaction finished', '自动重试 {attempt}/{max}：{message}': 'Retry {attempt}/{max}: {message}', '自动重试 {attempt}/{max}': 'Retry {attempt}/{max}', '自动重试中': 'Retrying', '通知': 'Notifications', '关闭通知': 'Dismiss notification', '另有 {count} 条已处理的询问': '{count} earlier handled requests',
+  '会话「{name}」正在执行任务或无响应，暂时无法确认会话文件归属。请等它完成，或检查/恢复该会话后重试。': 'Session "{name}" is busy or not responding, so session file ownership cannot be confirmed yet. Wait for it to finish, or check/recover that session, then try again.',
+  '另一个打开的会话正在执行任务或无响应，暂时无法确认会话文件归属。请等它完成，或检查/恢复该会话后重试。': 'Another open session is busy or not responding, so session file ownership cannot be confirmed yet. Wait for it to finish, or check/recover that session, then try again.',
   '重试成功': 'Retry succeeded', '重试失败：{message}': 'Retry failed: {message}', '队列中 {count} 条待发消息': '{count} queued messages',
   '消息队列已清空': 'Message queue cleared', '[扩展] {message}': '[Extension] {message}', '[扩展错误] {message}': '[Extension error] {message}',
   '退出 sPi': 'Quit sPi', '确定退出 sPi 吗？': 'Quit sPi?', '还有 {count} 个已打开的会话。退出将中止这些会话，已产生的内容会保存在会话文件中。': '{count} sessions are open. Quitting stops them; existing messages remain in the session files.',
@@ -189,6 +193,16 @@ const english: Record<string, string> = {
   '复制配对码': 'Copy pairing code', '已配对的设备': 'Paired devices', '撤销': 'Revoke',
   '撤销“{name}”？该设备会立即断开，之后需要重新配对才能连接。': 'Revoke “{name}”? It is disconnected immediately and must pair again to reconnect.',
   '连接到其他电脑': 'Connect to another computer', '配对码': 'Pairing code', '配对并打开': 'Pair and open', '已配对的电脑': 'Paired computers', '打开': 'Open',
+  '检查凭据存储': 'Check credential storage', '无法检查远程访问的凭据存储。': 'Could not check the remote credential storage.',
+  '生成配对码': 'Generate pairing code', '无法生成配对码。': 'Could not generate a pairing code.',
+  '无法获取配对码。': 'Could not retrieve the pairing code.',
+  '取消配对码': 'Cancel pairing code', '无法取消配对码。': 'Could not cancel the pairing code.',
+  '无法打开该电脑。': 'Could not open that computer.', '无法移除该电脑。': 'Could not remove that computer.',
+  '无法撤销该设备。': 'Could not revoke that device.', '无法配对这台电脑。': 'Could not pair that computer.',
+  '该电脑的配对已移除，但新会话状态未能清理快捷引用；原文件未改动，可在状态恢复后重试。': 'The pairing was removed, but the new session state could not clean its shortcuts; the original file is unchanged. Retry once the state is available again.',
+  '安装更新': 'Install update', '重启以完成更新': 'Restart to finish updating', '更新操作失败，请重试。': 'The update action failed. Please try again.',
+  '本机尚未在线，配对码需要主机监听就绪。': 'This computer is not online yet; a pairing code needs the host listener ready.',
+  '已配对，但无法打开该电脑的窗口。': 'Paired, but the window for that computer could not be opened.',
   '移除“{name}”？之后需要在那台电脑上生成新的配对码才能再连接。': 'Remove “{name}”? Connecting again requires a new pairing code from that computer.',
   '这是 {name} 上的设置，请填写那台电脑上的路径。': 'These settings belong to {name}; enter a path that exists on that computer.',
   '远程：{name}': 'Remote: {name}', '远程：{name}（未连接）': 'Remote: {name} (disconnected)', '{count} 台远程设备已连接': '{count} remote devices connected',

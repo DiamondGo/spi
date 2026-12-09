@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),ts=require('typescript'),Module=require('node:module')
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'spi-launch-unit-'))
-function load(relative,mocks={}){const name=path.join(tmp,path.basename(relative)+'.cjs'),mod=new Module(name,module);mod.paths=module.paths;mod.require=n=>n in mocks?mocks[n]:require(n);mod._compile(ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',relative),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,name);return mod.exports}
-const {launchDirectory}=load('src/main/launchRequests.ts'),{entryFromShim,piInvocation,nodeForPi,validateNodePath}=load('src/main/pi/piInvocation.ts')
+function load(relative,mocks={}){const original=path.join(__dirname,'..',relative),name=path.join(tmp,path.basename(relative)+'.cjs'),mod=new Module(name,module);mod.paths=module.paths;mod.require=n=>n in mocks?mocks[n]:n.startsWith('.')&&fs.existsSync(path.resolve(path.dirname(original),n)+'.ts')?load(path.relative(path.join(__dirname,'..'),path.resolve(path.dirname(original),n)+'.ts'),mocks):require(n);mod._compile(ts.transpileModule(fs.readFileSync(original,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,name);return mod.exports}
+const {launchDirectory}=load('src/main/launchRequests.ts'),{entryFromShim,piInvocation,nodeForPi}=load('src/main/agents/backends/pi/invocation.ts')
 const dir=path.join(tmp,'project with spaces');fs.mkdirSync(dir)
 assert.equal(launchDirectory(['app','--cwd',dir],tmp),fs.realpathSync(dir))
 assert.equal(launchDirectory(['--cwd=project with spaces'],tmp),fs.realpathSync(dir))
@@ -28,8 +28,9 @@ if(process.platform!=='win32'){
   assert.equal(nodeForPi('/fixture',{PATH:sparse,HOME:managedHome,SHELL:'/nonexistent'}),path.join(managed,'node'))
   assert.equal(piInvocation('/fixture',args,{...base,PATH:sparse},node).env.PATH,hidden+path.delimiter+sparse)
   assert.throws(()=>piInvocation('/fixture',args,base,'/missing/configured-node'),/Configured Node/)
-  const profile=path.join(tmp,'settings-profile'),finder=load('src/main/pi/piFinder.ts',{electron:{app:{getPath:()=>profile}},'./piInvocation':{validateNodePath}})
-  assert.equal(finder.loadManualNodePath(),null)
+  // Same composition as the production application services.
+  const profile=path.join(tmp,'settings-profile'),legacyConfig=load('src/main/config/legacyGuiConfig.ts').createLegacyGuiConfig(profile),finder={...legacyConfig,...load('src/main/agents/backends/pi/launcher.ts').createPiLauncher(legacyConfig)}
+  assert.equal(finder.loadManualNodePath(),null);assert.equal(fs.existsSync(profile),false);fs.mkdirSync(profile,{recursive:true})
   const configFile=path.join(profile,'spi-config.json');fs.writeFileSync(configFile,JSON.stringify({piPath:'/fixture/launcher',layout:{viewMode:'recent'}}))
   finder.saveManualNodePath(node);assert.equal(finder.loadManualNodePath(),node);assert.equal(fs.statSync(configFile).mode&0o777,0o600)
   for(const bad of [{},12,'relative/node','/missing/node']){assert.throws(()=>finder.saveManualNodePath(bad));assert.equal(finder.loadManualNodePath(),node)}
@@ -37,11 +38,4 @@ if(process.platform!=='win32'){
   console.log('PASS sparse/stale desktop PATH, login-shell Node, managed Node, JS entries, wrapper/argv preservation and probe token isolation')
   console.log('PASS manual Node takes priority; invalid paths fail closed; private atomic settings preserve unrelated fields and clear back to auto')
 }
-const store=load('src/renderer/src/store.ts',{react:{useSyncExternalStore(){}},'../../shared/sessionHealth':load('src/shared/sessionHealth.ts')});let calls=0
-let resolve;const opened=new Promise(r=>{resolve=r});global.window={spi:{openSession:()=>{calls++;return opened},getMessages:async()=>[]}}
-;(async()=>{
-  const a=store.openDirectory(dir),b=store.openDirectory(dir);assert.equal(calls,1)
-  resolve({sessionId:'one',state:{sessionFile:'/example/session.jsonl',isStreaming:false}});await Promise.all([a,b])
-  store.setDraft('one','keep');assert.equal(await store.openDirectory(dir),'one');assert.equal(calls,1);assert.equal(store.getStore().sessions.one.draft,'keep')
-  console.log('PASS launch arguments, Windows shim resolution and duplicate directory requests')
-})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>delete global.window)
+// Standard directory reuse is covered by agent-store and the real GUI launcher smoke.

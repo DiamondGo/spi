@@ -1,12 +1,12 @@
 # Sidebar and editable outbox / 侧栏与待执行消息
 
-> 当前 M3 源码已走正式 AgentApp/store/new-state/v3，仍未发布或获用户接受；下方版本验收属于历史。[当前接口与证据审计](history/m3-interface-audit.md)。
+> 0.4.0 起使用正式 AgentApp/store/new-state/v3；下方版本验收属于历史。[当前接口与证据审计](history/m3-interface-audit.md)。
 
 The core editable outbox first shipped in Linux desktop v0.1.2. Minimization is public in [GitHub desktop 0.3.3](releases/0.3.3.md); matching npm 0.3.3 is public and latest, with public pinned/latest Pi installation checks and the pinned npm-installed pending-panel GUI suite verified. Immutable 0.3.2 packages are unchanged.
 
 ## Sidebar
 
-Directory mode has a draggable horizontal separator between directory and session panes. Content never changes its ratio; each pane scrolls independently. Drag with the mouse, use Arrow Up/Down (Shift for larger steps), double-click or press Home to restore half/half. Small fixed minimums protect the session header when resizing the window. In current M3 source the ratio is debounced into `spi-agent-state.json` only after initialization/restoration is ready; legacy layout fields are not rewritten. Recent view uses the remaining sidebar height below the view/backend/profile controls.
+Directory mode has a draggable horizontal separator between directory and session panes. Content never changes its ratio; each pane scrolls independently. Drag with the mouse, use Arrow Up/Down (Shift for larger steps), double-click or press Home to restore half/half. Small fixed minimums protect the session header when resizing the window. From 0.4.0 the ratio is debounced into `spi-agent-state.json` only after initialization/restoration is ready; legacy layout fields are not rewritten. Recent view uses the remaining sidebar height below the view/backend/profile controls.
 
 The active session is highlighted in both directory and recent lists, including pinned rows and newly opened sessions not yet written to disk. Current standard rows use a host/backend/profile-scoped opaque reference or live binding key, never cwd or a renderer-parsed native ID: independent sessions in the same directory remain separate. Clicking an existing live row activates it without resetting draft, output, YOLO, terminal or outbox.
 
@@ -32,7 +32,7 @@ App-owned path labels/tooltips abbreviate the exact home prefix: `/home/demo/sou
 
 ## Editable outbox
 
-The composer keeps both **Send** and **Stop** available during work. Normal/priority sends use a main-process-owned editable Outbox. Current M3 exposes native steer and follow-up as separate explicit modes:
+The composer keeps both **Send** and **Stop** available during work. Normal/priority sends use a main-process-owned editable Outbox. 0.4.0 exposes native steer and follow-up as separate explicit modes:
 
 - Idle: the next message is handed to Pi automatically.
 - Busy/compacting: new text/images stay in the outbox, separately for each session. The floating panel is anchored to the chat viewport, outside chat scrolling, with its own bounded scroll area and reserved navigation space.

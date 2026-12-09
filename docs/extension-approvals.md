@@ -1,12 +1,12 @@
 # YOLO switch / YOLO 开关
 
-## Current M3 source boundary / 当前 M3 源码边界
+## Boundary from 0.4.0 / 0.4.0 起的边界
 
 The production backend is still Pi only. Standard capabilities distinguish YOLO **selected / available / effective**; unknown safety fails closed, and enabling a switch does not override per-request owner, live-UI, Stop, health or lifecycle checks. Known-unprotected shapes require a nonpersistent host/generation confirmation and do not gain YOLO. Non-Pi forms/profiles/unprotected shapes are fixture evidence, not newly supported production backends.
 
 Native requests become standard feedback/tool-approval interactions. Completed manual/automatic/cancelled/expired/failed results use minimal `interaction-result` metadata; the GUI may retain a window-local, button-free audit summary even when the pending snapshot is empty. It does not retain answer values or make the result answerable again. Audit summaries and confirmations are not persisted across restart. Future automatic Pi approvals may complete without ever publishing a pending card.
 
-M3 has been [accepted by the user](history/m3-user-acceptance.md) and has not been released. The legacy version sections below remain historical; current schema, permissions and tests are indexed in the [M3 audit](history/m3-interface-audit.md).
+These boundaries apply from 0.4.0 ([release notes](releases/0.4.0.md)). The legacy version sections below remain historical; current schema, permissions and tests are indexed in the [M3 audit](history/m3-interface-audit.md).
 
 **Included in Linux desktop Release v0.1.2.** Current Linux desktop/npm 0.1.4 are public and have passed clean version-pinned/latest Pi installs, including the [slow-download percentage/timeout fix](downloads.md). Existing npm/desktop v0.1.1 and macOS build-8 artifacts do not contain this UI/behavior and were not replaced. A running old window must be fully closed and reopened after installation.
 
@@ -50,7 +50,7 @@ Pi's declared dialog timeout is honored. sPi does **not** invent a timeout for a
 
 **Pi RPC does not authenticate the originating extension.** Recognition is a narrow UI-format fingerprint, not proof of package identity. A custom/malicious extension can reproduce it; loaded extensions already run trusted code with user privileges. This adapter is not a security boundary against malicious extensions. Do not enable YOLO while relying on a matching extension dialog as another mandatory manual gate.
 
-sPi does not edit installed extensions, Pi configuration, model profiles or global/project permission rules. Current M3 labels distinguish ordinary **extension questions** from recognized **tool approvals**. Recognition is never presented as authenticated extension provenance; historical clients used the longer permission-modes-compatible/manual-required labels.
+sPi does not edit installed extensions, Pi configuration, model profiles or global/project permission rules. From 0.4.0, labels distinguish ordinary **extension questions** from recognized **tool approvals**. Recognition is never presented as authenticated extension provenance; historical clients used the longer permission-modes-compatible/manual-required labels.
 
 ## Verification / 验证
 

@@ -4,7 +4,7 @@
 
 **sPi (Simple Pi Agent GUI)** is an Electron + React desktop client for your existing **Pi Coding Agent**. Each open session runs an independent Pi RPC process and reuses your Pi models, authentication, skills and extensions.
 
-> **Current development branch (M3):** the formal source entry uses the standard Agent GUI, `spi-agent-state.json` and remote **v3**. Pi remains the only production backend; v2 peers must update both ends, without automatically removing existing pairings. **M3 has been [accepted by the user](docs/history/m3-user-acceptance.md) and has not been released.** Release-version sections below describe published history, not this checkout. See the [current interface/permission/evidence audit](docs/history/m3-interface-audit.md), [configuration/migration](docs/configuration.md) and [technical verification](docs/history/m3-step8-verification.md).
+> **0.4.0:** [standard Agent workspace, new state file `spi-agent-state.json` and remote **v3**](docs/releases/0.4.0.md). Pi remains the only production backend. Both computers in a remote pairing must run 0.4.0; existing pairings are kept. Publication status is tracked in the [0.4.0 release notes](docs/releases/0.4.0.md); release-version sections below describe published history. See the [current interface/permission/evidence audit](docs/history/m3-interface-audit.md), [configuration/migration](docs/configuration.md) and [technical verification](docs/history/m3-step8-verification.md).
 
 ## Features
 
@@ -139,7 +139,7 @@ Old AppImage installs are not deleted or blindly overwritten. Use a separate `--
 | Windows runtime | `%LOCALAPPDATA%\sPi\releases\<version>\<target>\` |
 | User command | Pi launcher's PATH directory, or an explicit/fallback user bin directory |
 | Preferences, window and launcher settings | Electron userData (`~/.config/spi` on this Linux setup); separate app settings/window/launcher files |
-| Agent layouts and pins (M3 source) | `spi-agent-state.json` in userData; one-time legacy import, no legacy layout/pin dual write |
+| Agent layouts and pins (0.4.0+) | `spi-agent-state.json` in userData; one-time legacy import, no legacy layout/pin dual write |
 | Legacy sPi permissions | Retained on disk but not loaded or enforced; YOLO is per-open-session, not a saved allowlist |
 | Pi auth/models/sessions | Remain managed by Pi, not copied into sPi installation files |
 

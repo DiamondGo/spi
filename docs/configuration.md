@@ -1,8 +1,8 @@
 # Configuration and privacy / 配置与隐私
 
-## 当前 M3 开发分支 / Current M3 source (user-accepted, not released)
+## 0.4.0 起 / Starting with 0.4.0
 
-The formal source entry now uses the standard Agent GUI, new state coordinator and remote v3. **Pi is still the only production backend** (`pi` / profile `default`); the abstractions and synthetic backends are not a plugin loader. These source changes do not upgrade an installed release. See the [M3 interface/evidence audit](history/m3-interface-audit.md) and [technical verification](history/m3-step8-verification.md).
+From 0.4.0 sPi uses the standard Agent GUI, new state coordinator and remote v3. **Pi is still the only production backend** (`pi` / profile `default`); the abstractions and synthetic backends are not a plugin loader. Upgrade and rollback notes are in the [0.4.0 release notes](releases/0.4.0.md). See the [M3 interface/evidence audit](history/m3-interface-audit.md) and [technical verification](history/m3-step8-verification.md).
 
 | 用户数据 / Data | 当前职责 / Current ownership |
 |---|---|
@@ -64,7 +64,7 @@ The previous sPi permission modes and rule editor are removed in source. Existin
 
 ## Remote access and GitHub CLI / 远程访问与 gh（0.2.0 起）
 
-Remote access originally shipped in 0.2.0; the current M3 Agent/v3 cutover is source-only, not a new release. It **depends on the GitHub CLI (`gh`) signed in to the same GitHub account on both machines**, because Dev Tunnels rejects GitHub tokens from third-party OAuth Apps. sPi reads `gh auth token` on demand, keeps it in memory only, never writes it to its own files/logs, and sends it only to the Dev Tunnels service. Local use never requires `gh`. Pairing keys and paired devices are stored in `spi-remote-identity.json` (encrypted with the OS credential store), `spi-remote-host.json` and `spi-remote-hosts.json` in sPi's userData. [Details, usage, risks and setup](remote-access.md).
+Remote access originally shipped in 0.2.0; 0.4.0 moves it to the standard Agent layer and protocol v3. It **depends on the GitHub CLI (`gh`) signed in to the same GitHub account on both machines**, because Dev Tunnels rejects GitHub tokens from third-party OAuth Apps. sPi reads `gh auth token` on demand, keeps it in memory only, never writes it to its own files/logs, and sends it only to the Dev Tunnels service. Local use never requires `gh`. Pairing keys and paired devices are stored in `spi-remote-identity.json` (encrypted with the OS credential store), `spi-remote-host.json` and `spi-remote-hosts.json` in sPi's userData. [Details, usage, risks and setup](remote-access.md).
 
 远程访问从 0.2.0 起提供。它依赖 `gh`：两台机器都要安装并登录同一个 GitHub 账号。sPi 只在内存中临时使用 `gh auth token`，不落盘、不写日志，只发给 Dev Tunnels 服务；本地使用不需要 gh。配对密钥和设备列表保存在 sPi 用户数据目录下的 `spi-remote-identity.json`（用系统凭据存储加密）、`spi-remote-host.json` 和 `spi-remote-hosts.json` 中。
 

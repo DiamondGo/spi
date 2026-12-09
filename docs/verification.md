@@ -1,8 +1,8 @@
 # Distribution verification / 分发验收
 
-## 当前 M3 开发分支：技术回归，不是发布
+## 0.4.0 候选：技术回归
 
-当前标准 GUI/新持久层/v3 的接口、权限和最终写入/发送边界见 [M3 审计](history/m3-interface-audit.md)，历史技术收口及评审修正见 [Step 8 验证记录](history/m3-step8-verification.md)。M3 已获 [用户验收](history/m3-user-acceptance.md)、未作为新版本发布；本轮仅在 Linux x64 私有显示/临时配置中验证真实 Pi + 确定性 loopback 模型/v3 和本地 Linux dir 包，不继承下面历史发布的其它平台、公开安装或 live Dev Tunnels 验收。旧 release/npm/registry latest 的文字只记录当时状态，本轮不重新查询或发布它们。
+当前标准 GUI/新持久层/v3 的接口、权限和最终写入/发送边界见 [M3 审计](history/m3-interface-audit.md)，历史技术收口及评审修正见 [Step 8 验证记录](history/m3-step8-verification.md)。M3 已获 [用户验收](history/m3-user-acceptance.md)，作为 0.4.0 发布，发布状态见 [0.4.0 发行说明](releases/0.4.0.md)；本轮仅在 Linux x64 私有显示/临时配置中验证真实 Pi + 确定性 loopback 模型/v3 和本地 Linux dir 包，不继承下面历史发布的其它平台、公开安装或 live Dev Tunnels 验收。旧 release/npm/registry latest 的文字只记录当时状态，本轮不重新查询或发布它们。
 
 ## 0.3.8: GitHub and npm public; pinned installation verified
 

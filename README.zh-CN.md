@@ -4,7 +4,7 @@
 
 **sPi（Simple Pi Agent GUI）** 是基于 Electron + React 的 **Pi Coding Agent 桌面客户端**。每个打开的会话使用独立 Pi RPC 子进程，沿用用户的模型、认证、skills 和扩展。
 
-> **当前开发分支（M3）：**正式源码已使用标准 Agent GUI、`spi-agent-state.json` 和远程 **v3**。生产后端仍只有 Pi；v2 两端需一起升级，不会仅因版本升级自动清配对。**[M3 已获用户验收](docs/history/m3-user-acceptance.md)，尚未发布。**下方版本段落保留已发布历史，不代表当前 checkout 的发布状态。见[当前接口/权限/证据审计](docs/history/m3-interface-audit.md)、[配置与迁移](docs/configuration.md)和[技术验证](docs/history/m3-step8-verification.md)。
+> **0.4.0：**[标准 Agent 工作区、新状态文件 `spi-agent-state.json` 和远程 **v3**](docs/releases/0.4.0.md)。生产后端仍只有 Pi；远程配对的两台电脑都需运行 0.4.0，已有配对保留。发布状态见 [0.4.0 发行说明](docs/releases/0.4.0.md)；下方版本段落为已发布历史。见[当前接口/权限/证据审计](docs/history/m3-interface-audit.md)、[配置与迁移](docs/configuration.md)和[技术验证](docs/history/m3-step8-verification.md)。
 
 ## 功能
 
@@ -142,7 +142,7 @@ spi uninstall
 | Windows 运行包 | `%LOCALAPPDATA%\sPi\releases\<version>\<target>\` |
 | 命令入口 | Pi 启动器的 PATH 目录，或显式/回退的用户 bin 目录 |
 | 偏好、窗口与 launcher 设置 | Electron userData，本 Linux 配置为 `~/.config/spi`；分别保存在应用设置、窗口及 launcher 配置文件 |
-| Agent 布局与置顶（M3 源码） | userData 中的 `spi-agent-state.json`；一次导入旧字段，不双写旧布局/置顶 |
+| Agent 布局与置顶（0.4.0 起） | userData 中的 `spi-agent-state.json`；一次导入旧字段，不双写旧布局/置顶 |
 | 旧 sPi 权限规则 | 文件保留但不读取或执行；YOLO 按当前打开会话选择，不持久化白名单 |
 | Pi 认证/模型/会话 | 仍由 Pi 管理，不复制进安装包 |
 

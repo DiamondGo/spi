@@ -12,7 +12,9 @@ function validateMatrix(value = matrix) {
     assert.ok(row.id && row.name)
     for (const file of row.sources ?? []) {
       const current=fs.statSync(path.join(root,file),{throwIfNoEntry:false})?.isFile()
-      const historical=!current&&file.startsWith('src/')&&spawnSync('git',['cat-file','-e','05b6160:'+file],{cwd:root,stdio:'ignore'}).status===0
+      // Retired sources are checked against the last public main before the 0.4.0 cutover: it must be
+      // reachable from the pushed history (CI checks out main only), unlike pre-squash local commits.
+      const historical=!current&&file.startsWith('src/')&&spawnSync('git',['cat-file','-e','442cfb4:'+file],{cwd:root,stdio:'ignore'}).status===0
       assert.ok(current||historical,file)
     }
   }

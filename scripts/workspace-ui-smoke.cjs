@@ -52,7 +52,7 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,artif
  await send({tool:'write',input:{path:path.join(workspace,'steer2.txt'),content:'STEER_TWO'}})
  await deliveryMode('normal')
  await send({tool:'write',input:{path:path.join(workspace,'tail.txt'),content:'OUTBOX_TAIL'}})
- await waitFor(async()=>{const s=await H.snapshot(app,id);return s.state.nativeQueue?.items.filter(item=>item.kind==='steer').length===2},'steers injected into the live run')
+ await waitFor(async()=>{const s=await H.pollSnapshot(app,id);return s?.state.nativeQueue?.items.filter(item=>item.kind==='steer').length===2},'steers injected into the live run')
  const buffered=(await queue()).items
  assert.deepEqual(buffered.map(x=>JSON.parse(x.text).input.content),['DO_NOT_EXECUTE','OLD_TEXT','OUTBOX_TAIL'])
  assert.ok(!buffered.some(x=>x.priority),'steer bypasses the editable outbox while a run is live')
@@ -111,7 +111,7 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,artif
  assert.ok(small.left>=0&&small.right<=small.width&&small.top>=40&&small.bottom<=small.input)
  await snap('workspace-pending-900');await app.send('Emulation.clearDeviceMetricsOverride')
  fs.writeFileSync(latch,'release')
- await waitFor(async()=> (await H.snapshot(app,id)).state.execution==='idle','active task and injected steers settled')
+ await waitFor(async()=> (await H.pollSnapshot(app,id))?.state.execution==='idle','active task and injected steers settled')
  assert.equal(fs.readFileSync(path.join(workspace,'steer1.txt'),'utf8'),'STEER_ONE')
  assert.equal(fs.readFileSync(path.join(workspace,'steer2.txt'),'utf8'),'STEER_TWO')
  assert.equal(fs.readFileSync(nativeFile,'utf8'),'NATIVE_FOLLOW_UP')
@@ -121,7 +121,7 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,artif
  await waitFor(()=>fs.existsSync(edited),'edited queued message executed')
  assert.equal(fs.readFileSync(edited,'utf8'),'EDITED_TEXT');assert.equal(fs.existsSync(cancelled),false);assert.equal(fs.existsSync(path.join(workspace,'tail.txt')),false)
  await waitFor(async()=>(await queue()).items.length===0,'outbox drained')
- await waitFor(async()=> (await H.snapshot(app,id)).state.execution==='idle','last queued task settled')
+ await waitFor(async()=> (await H.pollSnapshot(app,id))?.state.execution==='idle','last queued task settled')
  pass('only the saved revision executes, and the pending overlay stays fixed above the composer while chat scrolls')
  const secondLatch=path.join(workspace,'release-minimized-task'),auto=path.join(workspace,'collapsed-drain.txt')
  await send({tool:'bash',input:{command:'while [ ! -f '+sh(secondLatch)+' ]; do sleep 0.1; done; printf COLLAPSED_WORK_DONE'}})
@@ -135,7 +135,7 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,artif
  await waitFor(()=>fs.existsSync(auto),'minimized queue still delivers automatically')
  assert.equal(fs.readFileSync(auto,'utf8'),'COLLAPSED_AUTO_DELIVERY')
  await waitFor(async()=>(await queue()).items.length===0&&await evaluate(`!document.querySelector('.pending-messages')`),'empty outbox removes dock')
- await waitFor(async()=> (await H.snapshot(app,id)).state.execution==='idle','minimized delivery settled')
+ await waitFor(async()=> (await H.pollSnapshot(app,id))?.state.execution==='idle','minimized delivery settled')
  pass('minimizing never pauses delivery; queued work executes exactly once while hidden and the empty dock disappears')
 
  // 目录标题可编辑：回车跳转到输入目录；不存在的目录报错并留在原目录；Esc 取消。

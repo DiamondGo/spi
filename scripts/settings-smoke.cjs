@@ -69,7 +69,7 @@ module.exports = async function ({ app, launch, stop, waitFor, pass, fill, artif
     const id=Object.keys((await H.automationSessions(app)).sessions)[0]
     const fixtureModel=await H.selectModel(app,id)
     await waitFor(()=>evaluate(`!!document.querySelector('[data-control="model"] option:checked')`),'opaque fixture model in English header')
-    await waitFor(async()=> (await H.snapshot(app,id)).state.selectedModelKey===fixtureModel.key,'fixture model selected')
+    await waitFor(async()=> (await H.pollSnapshot(app,id))?.state.selectedModelKey===fixtureModel.key,'fixture model selected')
     await fill(app,JSON.stringify({tool:'bash',input:{command:'printf SPI_SETTINGS_OUTPUT'}}))
     await evaluate(`document.querySelector('.btn-send').click()`)
     assert.equal(await evaluate(`document.querySelector('input[aria-label="YOLO"]').checked`),false)

@@ -56,8 +56,13 @@ module.exports=async function({app:host,launch,stop,waitFor,pass,fill,artifacts,
     await closeSettings(host);await closeSettings(client)
     await step('pair-and-open uses formal production v3; local windows stay local and remote cannot read pairing secrets or manage access')
     await waitFor(()=>remote.eval(`window.spi.agentState.get().then(r=>r.ok&&r.value.phase==='ready')`),'remote bootstrap ready')
-    const view=await H.call(remote,'agentState','get'),lease=await H.call(remote,'agentState','acquireAutosave',{version:view.version});assert.equal(lease.status,'granted')
-    const saved=await H.call(remote,'agentState','saveLayout',{lease:lease.lease,version:lease.version,layout:{...view.layout,viewMode:'dir',selectedDir:workspace,sessions:[]}});assert.equal(saved.status,'saved')
+    // The remote window's own renderer autosaves with the same owner; it can take the lease or bump the version
+    // between these calls, which correctly rejects this save. Retry from a fresh read rather than racing it.
+    await waitFor(async()=>{
+      const view=await H.call(remote,'agentState','get'),lease=await H.call(remote,'agentState','acquireAutosave',{version:view.version})
+      if(lease.status!=='granted')return false
+      return (await H.call(remote,'agentState','saveLayout',{lease:lease.lease,version:lease.version,layout:{...view.layout,viewMode:'dir',selectedDir:workspace,sessions:[]}})).status==='saved'
+    },'remote layout saved through a fresh autosave lease')
     await remote.send('Page.reload');await waitFor(async()=>{try{return await remote.eval(`!!document.querySelector('.btn-new:not(:disabled)')`)}catch{return false}},'remote directory layout restored',30000)
     await remote.eval(`document.querySelector('.btn-new').click()`);await waitFor(()=>remote.eval(`!!document.querySelector(${JSON.stringify(H.liveTabs)})&&!!document.querySelector('.input-bar textarea')`),'GUI opens a real remote Pi')
     await remote.eval(`window.__remoteEvents=[];window.__remoteStates=[];window.__terminalEvents=[];window.spi.agent.onEvent(e=>window.__remoteEvents.push(e));window.spi.agentTerminal.onEvent(e=>window.__terminalEvents.push(e));window.spi.onRemoteWindowChanged(s=>window.__remoteStates.push(s))`)

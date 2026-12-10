@@ -12,6 +12,10 @@ async function binding(page, id) {
 }
 async function target(page, id) { const row = await binding(page, id); return { sessionId: row.sessionId, generation: row.generation } }
 async function snapshot(page, id) { return agent(page, 'snapshot', await target(page, id)) }
+/** For waitFor polling: a read during an active task may answer `conflict` by design, which means "not yet". */
+async function pollSnapshot(page, id) {
+  try { return await snapshot(page, id) } catch (error) { if (/: conflict\b/.test(String(error?.message ?? error))) return null; throw error }
+}
 async function terminal(page, method, id, fields = {}) { return call(page, 'agentTerminal', method, { target: await target(page, id), ...fields }) }
 async function terminalWrite(page, info, data) {
   return page.eval(`window.spi.agentTerminal.write(${JSON.stringify({ target: { sessionId: info.sessionId, generation: info.generation }, terminalId: info.terminalId, attachmentToken: info.attachmentToken, data })})`)
@@ -39,4 +43,4 @@ async function command(page,id,label,args='') {
   if(!found)throw Error('Missing standard smoke command '+label)
   return agent(page,'invokeCommand',{target:t,commandId:found.id,argumentsText:args})
 }
-module.exports = { call, agent, binding, target, snapshot, terminal, terminalWrite, layout, liveTabs, rowKey, selectModel, automationSessions, setAutomation, submit, command }
+module.exports = { call, agent, binding, target, snapshot, pollSnapshot, terminal, terminalWrite, layout, liveTabs, rowKey, selectModel, automationSessions, setAutomation, submit, command }

@@ -259,7 +259,7 @@ async function main() {
 
   const beforeModel = await app.eval(`document.querySelector('select[title="标题栏模型"]').value`)
   const afterModel = await app.eval(`(() => {const s=document.querySelector('select[title="标题栏模型"]');const opt=[...s.options].find(o=>o.value!==s.value&&o.textContent.includes('gemini'));if(!opt)throw Error('No Gemini test model');s.value=opt.value;s.dispatchEvent(new Event('change',{bubbles:true}));return opt.value})()`)
-  await waitFor(async () => (await H.snapshot(app,sessionId)).state.selectedModelKey===afterModel, 'model switched in Pi')
+  await waitFor(async () => (await H.pollSnapshot(app,sessionId))?.state.selectedModelKey===afterModel, 'model switched in Pi')
   const switchedState = await H.snapshot(app,sessionId)
   const levels = switchedState.state.options.find(option=>option.id==='thinking-level').choices.map(choice=>choice.id)
   await waitFor(() => app.eval(`JSON.stringify([...document.querySelectorAll('select[title="标题栏思考"] option')].map(o=>o.value))===${JSON.stringify(JSON.stringify(levels))}`), 'thinking level options reloaded')

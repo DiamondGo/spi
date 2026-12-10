@@ -64,6 +64,7 @@ export function AgentChatView({
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const autoScroll = useRef(tab.ui.scrollState.autoScroll)
+  const jumpTarget = useRef<number | null>(null)
   // Read only when a tab is shown again, so it is written back on switch/unmount, not per scroll frame
   // (auto-scroll during streaming would otherwise re-render the whole app twice per token).
   const scrollPosition = useRef(tab.ui.scrollState)
@@ -194,6 +195,7 @@ export function AgentChatView({
       data.el.clientHeight,
       data.inset
     )
+    jumpTarget.current = top
     data.el.scrollTo({ top, behavior: 'auto' })
     scrollPosition.current = { autoScroll: false, scrollTop: top }
     scheduleMeasure()
@@ -231,6 +233,15 @@ export function AgentChatView({
         ref={scrollRef}
         onScroll={e => {
           const el = e.currentTarget
+          const target = jumpTarget.current
+          jumpTarget.current = null
+          if (target !== null && Math.abs(el.scrollTop - target) < 2) {
+            // The scroll caused by a question jump is a chosen reading position, even when that
+            // question sits within the near-bottom band; it must not resume following the stream.
+            scrollPosition.current = { autoScroll: false, scrollTop: el.scrollTop }
+            scheduleMeasure()
+            return
+          }
           const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60
           autoScroll.current = nearBottom
           scrollPosition.current = { autoScroll: nearBottom, scrollTop: el.scrollTop }

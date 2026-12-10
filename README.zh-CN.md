@@ -4,7 +4,7 @@
 
 **sPi（Simple Pi Agent GUI）** 是基于 Electron + React 的 **Pi Coding Agent 桌面客户端**。每个打开的会话使用独立 Pi RPC 子进程，沿用用户的模型、认证、skills 和扩展。
 
-> **0.4.0：**[标准 Agent 工作区、新状态文件 `spi-agent-state.json` 和远程 **v3**](docs/releases/0.4.0.md)。生产后端仍只有 Pi；远程配对的两台电脑都需运行 0.4.0，已有配对保留。发布状态见 [0.4.0 发行说明](docs/releases/0.4.0.md)；下方版本段落为已发布历史。见[当前接口/权限/证据审计](docs/history/m3-interface-audit.md)、[配置与迁移](docs/configuration.md)和[技术验证](docs/history/m3-step8-verification.md)。
+> **0.4.1：**[修复工具输出末尾的 ANSI 控制序列不完整时导致聊天界面卡死的问题](docs/releases/0.4.1.md)。此补丁保留 [0.4.0 引入的标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)。生产后端仍只有 Pi。见[当前接口/权限/证据审计](docs/history/m3-interface-audit.md)、[配置与迁移](docs/configuration.md)和[技术验证](docs/history/m3-step8-verification.md)。
 
 ## 功能
 

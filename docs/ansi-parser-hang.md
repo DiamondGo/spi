@@ -2,7 +2,7 @@
 
 ## 状态与范围
 
-**已在工作区修复并完成 Linux x64 验证，尚未发布。** 下面保留原始故障记录；旧安装不会因工作区改动自动获得修复。
+**修复已纳入 [0.4.1](releases/0.4.1.md) 源码并完成 Linux x64 验证。** 下面保留原始故障记录；旧安装不会因工作区改动自动获得修复。
 
 排查环境为 Linux x64、正在运行的 sPi 0.4.0，以及当前工作区源码。实际卡住的是加载工作区 `src/renderer/src/ansi.tsx` 的 Node 测试进程；本次没有通过已安装应用的打包产物独立验证所有版本或平台。
 
@@ -72,4 +72,4 @@
 
 - [`scripts/ansi-parser.test.cjs`](../scripts/ansi-parser.test.cjs) 通过 `test:agent-gui` 纳入 `npm run test:agent`：覆盖原始截断输入、独立 ESC、非法及超长 CSI、连续序列、首个结束字节、正常文本/样式和确定性随机输入；另测父进程能终止故意阻塞的子进程并报告超时。
 - [`scripts/ansi-parser-smoke.cjs`](../scripts/ansi-parser-smoke.cjs) 在 Linux x64 的私有 Xvfb、临时配置和本地模型夹具下通过：确认真实聊天收到截断序列、显示此前的正常文本，随后还能发送下一条消息并显示第二次工具输出。复跑入口为 `npm run test:ansi-parser-smoke`（需要 Pi 和 Linux 私有显示）。
-- `npm run test:agent`、`npm run typecheck`、`npm run build` 和 `npm run test:agent-built` 均通过。没有验证已安装的旧版本，也未发布新版本。
+- `npm run test:agent`、`npm run typecheck`、`npm run build` 和 `npm run test:agent-built` 均通过。这些是源码和本地构建的验收结果，不代表已安装的旧版本或各平台发布产物通过验证。

@@ -17,6 +17,9 @@ const SGR_COLORS: Record<number, string> = {
   44: '#243447', 45: '#3a2c40', 46: '#243a3d', 47: '#5c6370'
 }
 
+// Keep the existing SGR parsing budget (including the CSI introducer).
+const MAX_SGR_END_OFFSET = 31
+
 // 256 色 / truecolor 映射
 function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('')
@@ -68,11 +71,26 @@ export function renderAnsi(text: string): React.ReactNode[] {
   while (i < text.length) {
     const ch = text[i]
     if (ch === '\u001b' && text[i + 1] === '[') {
-      // 找 SGR 结束
-      const end = text.indexOf('m', i + 2)
-      if (end !== -1 && end - i < 32) {
+      const start = i
+      i += 2
+      // CSI = parameter bytes, intermediate bytes, then one final byte.
+      // Consume the prefix even on EOF or malformed input; leave the first
+      // invalid byte for the outer loop (it may start another sequence).
+      while (i < text.length && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x3f) i++
+      const parameterEnd = i
+      while (i < text.length && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x2f) i++
+      const end = i
+      const final = text.charCodeAt(end)
+      if (!(final >= 0x40 && final <= 0x7e)) continue
+      i++
+
+      // Don't interpret private parameters or intermediate bytes as SGR.
+      // Long sequences are consumed once, without allocating a parameter list.
+      if (final === 0x6d && end === parameterEnd && end - start <= MAX_SGR_END_OFFSET) {
+        const params = text.slice(start + 2, end)
+        if (!/^[0-9;]*$/.test(params)) continue
         flush()
-        const codes = text.slice(i + 2, end).split(';').map((c) => parseInt(c, 10))
+        const codes = params.split(';').map((c) => parseInt(c, 10))
         for (const c of codes) {
           if (Number.isNaN(c)) continue
           if (c === 0) style = {}
@@ -84,28 +102,18 @@ export function renderAnsi(text: string): React.ReactNode[] {
           else if ((c >= 40 && c <= 47) || (c >= 100 && c <= 107)) style.bgColor = SGR_COLORS[c]
           else if (c === 38 && codes[codes.indexOf(38) + 1] === 5) {
             const n = codes[codes.indexOf(38) + 2]
-            if (!Number.isNaN(n)) style.color = color256(n)
+            if (Number.isFinite(n)) style.color = color256(n)
           } else if (c === 38 && codes[codes.indexOf(38) + 1] === 2) {
             const r = codes[codes.indexOf(38) + 2]
             const g = codes[codes.indexOf(38) + 3]
             const b = codes[codes.indexOf(38) + 4]
-            if (![r, g, b].some((x) => Number.isNaN(x))) style.color = rgbToHex(r, g, b)
+            if ([r, g, b].every(Number.isFinite)) style.color = rgbToHex(r, g, b)
           } else if (c === 48 && codes[codes.indexOf(48) + 1] === 2) {
             const r = codes[codes.indexOf(48) + 2]
             const g = codes[codes.indexOf(48) + 3]
             const b = codes[codes.indexOf(48) + 4]
-            if (![r, g, b].some((x) => Number.isNaN(x))) style.bgColor = rgbToHex(r, g, b)
+            if ([r, g, b].every(Number.isFinite)) style.bgColor = rgbToHex(r, g, b)
           }
-        }
-        i = end + 1
-        continue
-      }
-      // 非 SGR 的 CSI（光标控制等），跳过到结束字符
-      const csiEnd = i + 2
-      for (let j = csiEnd; j < text.length; j++) {
-        if (text.charCodeAt(j) >= 0x40 && text.charCodeAt(j) <= 0x7e) {
-          i = j + 1
-          break
         }
       }
       continue

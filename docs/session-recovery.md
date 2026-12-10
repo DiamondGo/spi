@@ -1,5 +1,11 @@
 # Session health and recovery / 会话健康检查与恢复
 
+## 已知故障：工具测试自身陷入死循环（待修复）
+
+一次真实会话停滞已确认是 ANSI 解析复现脚本陷入同步死循环：Node 子进程持续占满一个 CPU 核心，Pi 等不到工具完成；脚本内部的 `setTimeout` 也无法打断同步循环。这不等同于模型网络等待或 Pi RPC 连接死亡。
+
+详见 [ANSI 解析死循环故障记录与修复验证](ansi-parser-hang.md)，包含证据、解析器根因和经用户同意后定点清理子进程的恢复建议。**工作区源码已修复并在 Linux x64 验证，尚未发布；旧安装仍可能受影响。不要无外部超时地再次运行原复现脚本。**
+
 ## 0.4.0 起的标准 GUI
 
 当前实现使用 backend/profile/runtime binding + generation，而不是旧 renderer 的 PiState/原生 health revision。下面版本段落保留发布历史；以本节和 [接口审计](history/m3-interface-audit.md) 为当前源码边界。

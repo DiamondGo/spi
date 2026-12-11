@@ -88,7 +88,9 @@ async function renameChecked(value: unknown, valueName: unknown, check: (value: 
     const consume = (line: string) => {
       if (!line.trim()) return
       let record: { type?: string; id?: string }
-      try { record = JSON.parse(line.replace(/^\uFEFF/, '')) } catch { throw new Error('Invalid Pi session entries') }
+      // Pi's own loader skips malformed lines. This path only ever appends, so such lines stay untouched
+      // in the file and simply do not contribute a parent id (a truncated tail is isolated by the leading LF).
+      try { record = JSON.parse(line.replace(/^\uFEFF/, '')) } catch { return }
       if (record?.type !== 'session' && typeof record?.id === 'string') parentId = record.id
     }
     for (;;) {

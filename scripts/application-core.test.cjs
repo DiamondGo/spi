@@ -304,6 +304,16 @@ if (process.argv[2] !== '--isolated' && process.argv[2] !== '--import-probe') {
         assert.equal(fs.readdirSync(f.selectedPaths.userData).some(name => name.endsWith('.tmp')), false)
       } finally { await f.core.dispose() }
     })
+    await pass('directory listings are deterministic and bounded to the remote protocol limit', async () => {
+      const f = fixture('bounded-directories'), create = f.deps.createServices
+      f.deps.createServices = paths => ({ ...create(paths), readdir: async () => [
+        { name: '.private', isDirectory: () => true }, { name: 'file', isDirectory: () => false },
+        ...Array.from({ length: 10005 }, (_, i) => ({ name: 'dir-' + String(10004 - i).padStart(5, '0'), isDirectory: () => true }))
+      ] })
+      f.start(); const directories = await f.call('fs:list-dirs', f.home)
+      assert.equal(directories.length, 10000); assert.equal(directories[0], 'dir-00000'); assert.equal(directories.at(-1), 'dir-09999')
+      await f.core.dispose()
+    })
     await pass('sessions/services/IPC/windows are instance-owned and disposing one does not close or broadcast to another', async () => {
       const a = fixture('owners-a'), b = fixture('owners-b'); const wa = a.start(), wb = b.start()
       const sa = await a.open(), sb = await b.open()
@@ -320,6 +330,7 @@ if (process.argv[2] !== '--isolated' && process.argv[2] !== '--import-probe') {
       assert.ok(wa.messages.some(message => message.channel === 'settings:changed')); assert.equal(wb.messages.length, before)
       const retained = a.handlers.get('settings:update'), closing = a.core.dispose(); assert.strictEqual(a.core.dispose(), closing); await closing
       assert.equal(wa.dead, true); assert.equal(wb.dead, false); assert.equal(a.handlers.size, 0); assert.equal(a.sends.size, 0)
+      assert.doesNotThrow(() => a.core.handleLaunch(['spi'], a.home), 'late second-instance requests after dispose are harmless')
       assert.equal(a.stats.stopped, 1); assert.equal(b.stats.stopped, 0); assert.equal(a.app.listenerCount('before-quit'), 0)
       assert.throws(() => retained({}, { language: 'en' }), /disposed/); assert.equal((await b.call('settings:get')).language, 'en')
       assert.equal(a.stats.remoteStopped, 1); await b.core.dispose()
@@ -396,6 +407,9 @@ if (process.argv[2] !== '--isolated' && process.argv[2] !== '--import-probe') {
         f.start(); await f.open(); await f.call('settings:update', { confirmOnExit: false })
         assert.equal(await f.call('app:quit'), true); await new Promise(resolve => setImmediate(resolve))
         assert.equal(f.stats.stopped, 1); assert.equal(f.app.didQuit, undefined); assert.equal(clock.pending, true)
+        const before = allWindows.length
+        assert.doesNotThrow(() => f.core.handleLaunch(['spi', '--cwd=' + f.home], f.home))
+        f.app.emit('activate'); assert.equal(allWindows.length, before, 'committed Quit must not open another window')
         gate.resolve(); await new Promise(resolve => setImmediate(resolve)); assert.equal(f.app.didQuit, true)
         assert.equal(clock.pending, false); clock.fire(); assert.equal(f.stats.quitCalls, 1, 'a late timeout cannot dispatch a second quit')
       } finally { gate.resolve(); try { await f.core.dispose().catch(() => {}) } finally { clock.restore() } }

@@ -29,7 +29,11 @@ async function waitFor(what, test, ms = 5000) {
     await delay(10)
   }
 }
-let count = 0
+let count = 0, completed = false
+// In-memory encrypted streams and production RPC timers are intentionally unref'ed. Keep this suite
+// alive until its completion marker; a pending Promise alone must never make it silently pass early.
+const watchdog = setTimeout(() => { console.error('FAIL remote suite timed out'); process.exit(1) }, 120_000)
+process.once('beforeExit', () => { if (!completed) { console.error('FAIL remote suite missing completion'); process.exitCode = 1 } })
 const check = async (name, fn) => { await fn(); count++; console.log('PASS', name) }
 const hex = s => Uint8Array.from(Buffer.from(s, 'hex'))
 const toHex = b => Buffer.from(b).toString('hex')
@@ -103,11 +107,55 @@ function hostHarness(dir, identity, extra = {}) {
   const gone=[]
   const manager=new R.AgentManager(), remote=R.createAgentHostProtocol({api,manager,hostEpoch:1,release(){},detachTerminal(){}})
   api.handle('agent:list',()=>({ok:true,value:[]}))
-  const host=new R.RemoteHostService({dataDir:dir,backend:extra.backend??new R.LoopbackBackend(),identity:()=>identity,hostName:()=> 'Host A',ownerGone:owner=>gone.push(owner),changed(){}},remote.protocol)
+  const host=new R.RemoteHostService({dataDir:dir,backend:extra.backend??new R.LoopbackBackend(),identity:()=>identity,hostName:()=> 'Host A',ownerGone:owner=>gone.push(owner),changed(){},...extra.deps},remote.protocol)
   return {host,gone}
 }
-function clientHarness(dir,identity,backend=new R.LoopbackBackend()){
-  return R.createAgentRemoteClient({dataDir:dir,backend,identity:()=>identity,deviceName:()=> 'Laptop\u0007   B',changed(){}},{metadata:R.createAgentRemoteMetadata(dir),state:R.createAgentStateStore(dir)})
+function clientHarness(dir,identity,backend=new R.LoopbackBackend(),deps={}){
+  return R.createAgentRemoteClient({dataDir:dir,backend,identity:()=>identity,deviceName:()=> 'Laptop\u0007   B',changed(){},...deps},{metadata:R.createAgentRemoteMetadata(dir),state:R.createAgentStateStore(dir)})
+}
+
+const enc = new TextEncoder(), dec = new TextDecoder()
+/**
+ * Raw RPC endpoint with the dispatch behaviour of sPi BEFORE keepalive existed: a request nobody handles gets an
+ * "unknown method" error reply and message types it does not know are ignored. It never answers a ping specially.
+ * `mute` makes it a dead peer: it keeps reading but never writes again.
+ */
+function legacyEndpoint(channel) {
+  const waiters = new Map()
+  let nextId = 1
+  const state = {
+    mute: false, requests: [], events: [], access: undefined,
+    send: message => channel.send(enc.encode(JSON.stringify(message))),
+    call: (method, params) => new Promise((resolve, reject) => { const id = nextId++; waiters.set(id, resolve); state.send({ t: 'req', id, method, params }).catch(reject) }),
+    hello: async () => { const reply = await state.call('remote.hello', { protocol: R.AGENT_PROTOCOL_VERSION, deviceName: 'Raw' }); assert.equal(reply.ok, true, JSON.stringify(reply)); state.access = reply.result.access; return reply.result }
+  }
+  ;(async () => {
+    for await (const raw of channel.messages()) {
+      const message = JSON.parse(dec.decode(raw))
+      if (message.t === 'res') waiters.get(message.id)?.(message)
+      else if (message.t === 'evt') { state.events.push(message.name); if (message.name === 'remote.access') state.access = message.data.access }
+      else if (message.t === 'req') { state.requests.push(message.method); if (!state.mute) await state.send({ t: 'res', id: message.id, ok: false, error: 'unknown method: ' + message.method }).catch(() => {}) }
+    }
+  })().catch(() => {})
+  return state
+}
+const rawResume = async (host, hostKey, device) => R.clientHandshake(await new R.LoopbackTransport().connect(host.listener.address), { mode: 'resume', identity: device, hostKey: hostKey.publicKey })
+const rawPair = async (host, hostKey, device) => {
+  const offer = R.decodePairingCode(host.createPairingCode().code)
+  return R.clientHandshake(await new R.LoopbackTransport().connect(offer.address), { mode: 'pair', identity: device, hostKey: hostKey.publicKey, psk: offer.psk })
+}
+async function pairDevice(host, dir, device) {
+  const client = clientHarness(dir, device, undefined, { keepalive: false })
+  const entry = await client.pair(host.createPairingCode().code)
+  await waitFor('pairing connection gone', () => host.peers.size === 0)
+  return entry
+}
+/** Records live setInterval handles so tests can prove keepalive never leaks a timer. */
+function trackIntervals() {
+  const realSet = global.setInterval, realClear = global.clearInterval, live = new Set()
+  global.setInterval = (...args) => { const timer = realSet(...args); live.add(timer); return timer }
+  global.clearInterval = timer => { live.delete(timer); return realClear(timer) }
+  return { live, restore() { global.setInterval = realSet; global.clearInterval = realClear } }
 }
 const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code); return R.encodePairingCode({ ...decoded, address: { ...decoded.address, port } }) }
 
@@ -459,7 +507,7 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
     }finally{await client.closeAll();await host.stop()}
   })
 
-  await check('revoking a device disconnects it and the client ends in rejected after repeated refusals', async () => {
+  await check('revoking a connected device sends an authenticated notice, so the client ends in rejected at once', async () => {
     const hostId = R.generateKeyPair(), deviceId = R.generateKeyPair()
     const { host, gone } = hostHarness(fs.mkdtempSync(path.join(tmp, 'host-')), hostId)
     await host.setEnabled(true)
@@ -470,7 +518,7 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
     host.revoke(device)
     assert.throws(() => host.revoke(device), /not found/)
     assert.ok(gone.includes('remote:' + device))
-    await waitFor('rejected', () => connection.state === 'rejected', 15000)
+    await waitFor('rejected by the revoke notice, not by counting refusals', () => connection.state === 'rejected', 3000)
     assert.match(connection.detail, /no longer accepts this device/); assert.equal(connection.reason, 'revoked')
     assert.equal(client.hosts()[0].reason, 'revoked')
     await assert.rejects(connection.invoke('ping', [1]), /no longer accepts/)
@@ -503,6 +551,251 @@ const rewritePort = (code, port) => { const decoded = R.decodePairingCode(code);
     assert.deepEqual([host.snapshot().state, host.snapshot().error, host.snapshot().enabled], ['off', undefined, false])
   })
 
+  await check('RPC calls never hang: timeout, oversized and unserialisable writes reject and clear pending; long calls survive through keepalive', async () => {
+    const { client, server } = await pairedChannels()
+    const keepalive = { intervalMs: 30, timeoutMs: 150 }
+    const serverPeer = new R.RpcPeer(server, { never: () => new Promise(() => {}), long: async () => { await delay(450); return 'done' } }, { keepalive })
+    const clientPeer = new R.RpcPeer(client, {}, { keepalive })
+    await assert.rejects(clientPeer.call('never', undefined, { timeoutMs: 80 }), error => error instanceof R.RpcTimeout && /timed out/.test(error.message))
+    assert.equal(clientPeer.pending.size, 0)
+    // Three times the keepalive silence limit: only liveness (answered pings) protects it, and it must not be killed.
+    assert.equal(await clientPeer.call('long'), 'done')
+    const circular = {}; circular.self = circular
+    await assert.rejects(clientPeer.call('never', circular), /circular/i)
+    assert.equal(clientPeer.pending.size, 0)
+    await assert.rejects(clientPeer.call('never', 'x'.repeat(33 * 1024 * 1024)), /too large/)
+    assert.equal(clientPeer.pending.size, 0)
+    assert.equal(R.DEFAULT_CALL_TIMEOUT_MS, 10 * 60_000); assert.equal(R.MAX_CALL_TIMEOUT_MS, 60 * 60_000)
+    assert.equal(clientPeer.closed, false, 'a failed or timed-out call never kills a healthy connection')
+    assert.equal(await clientPeer.call('long', undefined, { timeoutMs: 1000 }), 'done')
+    await clientPeer.close(); await Promise.all([clientPeer.done, serverPeer.done])
+    assert.equal(clientPeer.keepaliveTimer, null); assert.equal(serverPeer.keepaliveTimer, null)
+  })
+
+  await check('timed-out RPCs still queued for writing never execute after the queue unblocks', async () => {
+    const { client, server } = await pairedChannels(), gate = deferredPromise(); let executions = 0
+    const a = new R.RpcPeer(client), b = new R.RpcPeer(server, { mutate: () => { executions++; return true }, ping: () => true })
+    client.sendQueue = gate.promise
+    try {
+      await assert.rejects(a.call('mutate', undefined, { timeoutMs: 40 }), error => error instanceof R.RpcTimeout)
+      gate.resolve()
+      assert.equal(await a.call('ping'), true)
+      assert.equal(executions, 0, 'a timed-out queued write must be skipped, not delivered late')
+    } finally { gate.resolve(); await a.close(); await Promise.all([a.done, b.done]) }
+  })
+  await check('partial encrypted frame progress keeps a slow large message alive and probe timers are bounded', async () => {
+    const { client, server } = await pairedChannels(), send = server.stream.send.bind(server.stream)
+    server.stream.send = async chunk => { for (let offset = 0; offset < chunk.length; offset += 8192) { await delay(30); await send(chunk.subarray(offset, offset + 8192)) } }
+    const a = new R.RpcPeer(client, {}, { keepalive: { intervalMs: 40, timeoutMs: 200 } }), b = new R.RpcPeer(server)
+    let received
+    a.onEvent((name, data) => { if (name === 'large') received = data })
+    try {
+      const writing = b.emit('large', 'x'.repeat(180 * 1024))
+      a.probe(200)
+      await writing
+      await waitFor('slow large frame delivery', () => received)
+      assert.equal(received.length, 180 * 1024); assert.equal(a.closed, false)
+      assert.equal(a.probeTimers.size, 0, 'completed probes do not retain callbacks until disconnect')
+    } finally { await a.close(); await Promise.all([a.done, b.done]); assert.equal(a.probeTimers.size, 0) }
+  })
+  for (const explicit of [false, true]) await check((explicit ? 'explicit probe' : 'keepalive') + ' evicts a blackholed peer despite continuous successful small event writes', async () => {
+    let dropping = false
+    const { client, server } = await pairedChannels(chunk => dropping ? [] : [chunk])
+    const a = new R.RpcPeer(client), b = new R.RpcPeer(server, {}, explicit ? {} : { keepalive: { intervalMs: 30, timeoutMs: 150 } })
+    dropping = true
+    let writes = 0
+    const events = setInterval(() => { void b.emit('stream', { text: 'token' }).then(() => { writes++ }, () => {}) }, 20)
+    try {
+      if (explicit) b.probe(150)
+      await waitFor('blackholed peer evicted while streaming', () => b.closed, 900)
+      assert.ok(writes >= 3, 'the dead link must keep accepting local business writes during detection')
+      assert.equal(await b.done, 'peer unresponsive')
+      assert.equal(b.probeTimers.size, 0)
+    } finally { clearInterval(events); await b.close(); await a.close(); await Promise.all([a.done, b.done]) }
+  })
+  await check('queued probe protects a large write only until the ping reaches the wire, not the small stream after it', async () => {
+    let dropping = false
+    const { client, server } = await pairedChannels(chunk => dropping ? [] : [chunk]), send = server.stream.send.bind(server.stream)
+    server.stream.send = async chunk => { await delay(25); return send(chunk) }
+    const a = new R.RpcPeer(client), b = new R.RpcPeer(server)
+    dropping = true
+    const events = setInterval(() => { void b.emit('stream', 'token').catch(() => {}) }, 20)
+    try {
+      const writing = b.emit('snapshot', 'x'.repeat(1024 * 1024))
+      b.probe(150)
+      await delay(250)
+      assert.equal(b.closed, false, 'the ping is still queued behind progressing business frames')
+      await writing
+      await waitFor('queued ping now sent and unanswered', () => b.closed, 700)
+      assert.equal(await b.done, 'peer unresponsive')
+    } finally { clearInterval(events); await b.close(); await a.close(); await Promise.all([a.done, b.done]) }
+  })
+  await check('slow outbound business progress keeps a healthy peer alive while its ping waits behind a large snapshot', async () => {
+    const { client, server } = await pairedChannels(), send = server.stream.send.bind(server.stream)
+    server.stream.send = async chunk => { await delay(25); return send(chunk) }
+    const a = new R.RpcPeer(client), b = new R.RpcPeer(server, {}, { keepalive: { intervalMs: 30, timeoutMs: 150 } })
+    let received
+    a.onEvent((name, value) => { if (name === 'snapshot') received = value })
+    try {
+      const writing = b.emit('snapshot', 'x'.repeat(1024 * 1024))
+      b.probe(150)
+      await writing; await waitFor('large outbound snapshot', () => received)
+      assert.equal(received.length, 1024 * 1024); assert.equal(b.closed, false)
+      assert.ok(server.bytesSentProgress > 1024 * 1024)
+    } finally { await b.close(); await Promise.all([a.done, b.done]) }
+  })
+  await check('keepalive: native and pre-keepalive peers stay up, a peer that answers nothing is dropped, and no interval timer leaks', async () => {
+    const keepalive = { intervalMs: 30, timeoutMs: 150 }, timers = trackIntervals()
+    try {
+      let { client, server } = await pairedChannels()
+      const a = new R.RpcPeer(client, {}, { keepalive }), b = new R.RpcPeer(server, {}, { keepalive })
+      await delay(600) // four times the silence limit
+      assert.equal(a.closed, false); assert.equal(b.closed, false)
+      assert.equal(timers.live.size, 2)
+
+      // An old peer cannot understand ping, but its "unknown method" error reply is still inbound traffic.
+      ;({ client, server } = await pairedChannels())
+      const fresh = new R.RpcPeer(client, {}, { keepalive }), legacy = legacyEndpoint(server)
+      await delay(600)
+      assert.equal(fresh.closed, false); assert.ok(legacy.requests.includes('remote.ping'), 'the old peer really received the ping')
+      // Nothing is assumed about old peers: one that does not reply at all is a dead peer.
+      legacy.mute = true
+      assert.equal(await fresh.done, 'peer unresponsive')
+      await a.close(); await Promise.all([a.done, b.done])
+      assert.equal(timers.live.size, 0, 'every keepalive interval is cleared when its peer closes')
+    } finally { timers.restore() }
+  })
+
+  for (const explicit of [false, true]) await check((explicit ? 'reconnect probe without keepalive' : 'keepalive') + ' evicts a streaming dead controller, promotes its replacement and preserves device ownership', async () => {
+    const hostKey = R.generateKeyPair(), device = R.generateKeyPair(), deviceId = R.keyFingerprint(device.publicKey)
+    const { host, gone } = hostHarness(fs.mkdtempSync(path.join(tmp, 'host-')), hostKey, { deps: { keepalive: explicit ? false : { intervalMs: 40, timeoutMs: 200 } } })
+    let streaming
+    await host.setEnabled(true)
+    try {
+      await pairDevice(host, fs.mkdtempSync(path.join(tmp, 'client-')), device)
+      const first = await rawResume(host, hostKey, device), old = legacyEndpoint(first)
+      assert.equal((await old.hello()).access, 'control')
+      if (!explicit) {
+        await delay(500) // 2.5x the silence limit: an old peer that answers pings with errors stays connected
+        assert.ok(old.requests.includes('remote.ping'), 'the old peer really received pings and only ever answered with errors')
+      }
+      assert.equal(host.peers.size, 1)
+      assert.equal(host.snapshot().devices[0].access, 'control')
+
+      old.mute = true // the relay silently died: no close, no reply, but host writes still succeed
+      const oldPeer = [...host.peers.keys()][0]
+      streaming = setInterval(() => { void oldPeer.emit('fixture.streaming', 'token').catch(() => {}) }, 20)
+      const second = await rawResume(host, hostKey, device), next = legacyEndpoint(second)
+      assert.equal((await next.hello()).access, 'read-only', 'the dead connection still holds control until it is dropped')
+      // Without periodic keepalive, only the same-device reconnect's 5s probe can release control.
+      await waitFor('dead controller evicted and control recovered', () => next.access === 'control', explicit ? 7000 : 3000)
+      assert.equal(host.peers.size, 1); await first.closed
+      assert.deepEqual(gone, [], 'closing the old connection must not release the device while its replacement is present')
+      assert.equal(host.ownerTimers.size, 0, 'and must not schedule a release either')
+      assert.equal(host.snapshot().devices[0].access, 'control')
+
+      await second.close('test done')
+      await waitFor('release scheduled only when the device is really gone', () => host.ownerTimers.size === 1)
+      assert.deepEqual(gone, [])
+    } finally { clearInterval(streaming); await host.stop() }
+    assert.deepEqual(gone, ['remote:' + deviceId])
+  })
+
+  await check('a goodbye from an older connection never releases a device that already has a newer connection', async () => {
+    const hostKey = R.generateKeyPair(), device = R.generateKeyPair()
+    const { host, gone } = hostHarness(fs.mkdtempSync(path.join(tmp, 'host-')), hostKey, { deps: { keepalive: false } })
+    await host.setEnabled(true)
+    try {
+      await pairDevice(host, fs.mkdtempSync(path.join(tmp, 'client-')), device)
+      const older = legacyEndpoint(await rawResume(host, hostKey, device)); await older.hello()
+      const newer = await rawResume(host, hostKey, device) // connected, has not said hello yet
+      await waitFor('both registered', () => host.peers.size === 2)
+      assert.equal((await older.call('remote.bye')).ok, true)
+      assert.deepEqual(gone, [])
+      await newer.close('test done')
+    } finally { await host.stop() }
+  })
+
+  await check('a connection that finishes the handshake but never says hello is closed; a provisional pairing is dropped with it', async () => {
+    const hostKey = R.generateKeyPair(), device = R.generateKeyPair()
+    const { host } = hostHarness(fs.mkdtempSync(path.join(tmp, 'host-')), hostKey, { deps: { helloTimeoutMs: 150, keepalive: false } })
+    await host.setEnabled(true)
+    try {
+      await pairDevice(host, fs.mkdtempSync(path.join(tmp, 'client-')), device)
+      const silent = await rawResume(host, hostKey, device)
+      await waitFor('silent connection registered', () => host.peers.size === 1)
+      await silent.closed
+      await waitFor('silent connection removed', () => host.peers.size === 0)
+
+      const stranger = await rawPair(host, hostKey, R.generateKeyPair())
+      await waitFor('provisional device listed', () => host.snapshot().devices.length === 2)
+      await stranger.closed
+      await waitFor('provisional device dropped with its connection', () => host.snapshot().devices.length === 1)
+      assert.equal(JSON.parse(fs.readFileSync(path.join(host.deps.dataDir, 'spi-remote-host.json'), 'utf8')).devices.length, 1)
+    } finally { await host.stop() }
+  })
+
+  await check('cancelling or replacing a pairing offer aborts a handshake already in flight and persists nothing', async () => {
+    for (const action of ['cancel', 'replace']) {
+      const hostKey = R.generateKeyPair(), device = R.generateKeyPair(), dir = fs.mkdtempSync(path.join(tmp, 'host-'))
+      const { host } = hostHarness(dir, hostKey, { deps: { keepalive: false } })
+      await host.setEnabled(true)
+      try {
+        const offer = R.decodePairingCode(host.createPairingCode().code)
+        const raw = await new R.LoopbackTransport().connect(offer.address), gate = deferredPromise()
+        let sends = 0
+        // Hold back the final handshake message (the one that carries the PSK proof) until after the cancel.
+        const stalled = { closed: raw.closed, recv: () => raw.recv(), close: reason => raw.close(reason), send: async chunk => { if (++sends === 3) await gate.promise; return raw.send(chunk) } }
+        const handshake = R.clientHandshake(stalled, { mode: 'pair', identity: device, hostKey: hostKey.publicKey, psk: offer.psk }).then(channel => channel, error => error)
+        await waitFor('host claimed the code', () => host.pairingAttempts.size === 1)
+        if (action === 'cancel') host.cancelPairing(); else host.createPairingCode()
+        assert.equal(host.pairingAttempts.size, 0, action)
+        gate.resolve()
+        const outcome = await handshake
+        if (!(outcome instanceof Error)) await outcome.closed
+        await delay(100)
+        assert.deepEqual(host.snapshot().devices, [], action)
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'spi-remote-host.json'), 'utf8')).devices, [], action)
+        assert.equal(host.peers.size, 0, action)
+        if (action === 'replace') assert.ok(host.getPairingCode(), 'the replacement offer stays usable')
+      } finally { await host.stop() }
+    }
+  })
+
+  await check('a listening server that errors later is handled without an uncaught exception and the host restarts its listener', async () => {
+    const original = net.createServer
+    let created
+    net.createServer = (...args) => (created = original.apply(net, args))
+    const { host } = hostHarness(fs.mkdtempSync(path.join(tmp, 'host-')), R.generateKeyPair(), { deps: { keepalive: false, retryMinMs: 50 } })
+    try { await host.setEnabled(true) } finally { net.createServer = original }
+    try {
+      const server = created, first = host.listener
+      assert.ok(server.listening)
+      assert.doesNotThrow(() => server.emit('error', Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })))
+      await waitFor('listener restarted', () => host.listener && host.listener !== first && host.snapshot().state === 'online', 8000)
+      assert.equal(server.listening, false, 'the broken server was closed')
+      assert.ok(host.createPairingCode().code)
+    } finally { await host.stop() }
+  })
+
+  await check('a host that keeps closing mid-handshake is never judged revoked; the device keeps retrying and says why', async () => {
+    const hostKey = R.generateKeyPair(), device = R.generateKeyPair()
+    let attempts = 0
+    const closing = { kind: 'loopback', listen: async () => { throw new Error('unused') }, connect: async () => { attempts++; return { closed: new Promise(() => {}), send: async () => {}, recv: async function* () {}, close: async () => {} } } }
+    const backend = { kind: 'loopback', account: async () => ({ state: 'ready' }), prepareHost: async () => { throw new Error('unused') }, clientTransport: () => closing, rediscover: async () => null, explain: error => error.message }
+    const record = { id: R.keyFingerprint(hostKey.publicKey), name: 'Host', hostKey: R.toBase64(hostKey.publicKey), address: { kind: 'loopback', port: 1 }, pairedAt: Date.now() }
+    const connection = new R.RemoteConnection(record, { dataDir: tmp, backend, identity: () => device, deviceName: () => 'Device', changed() {}, retryMinMs: 5, keepalive: false }, () => {}, R.AGENT_CLIENT_PROTOCOL)
+    try {
+      await waitFor('eight closed handshakes', () => attempts >= 8)
+      assert.equal(connection.state, 'connecting'); assert.equal(connection.reason, undefined)
+      assert.match(connection.detail, /keeps closing the connection/); assert.match(connection.detail, /pair again/)
+      await assert.rejects(connection.invoke('agent:list', []), /Not connected/)
+      const before = attempts
+      await waitFor('still retrying', () => attempts > before)
+    } finally { await connection.close(false) }
+  })
+
+  completed = true; clearTimeout(watchdog)
   console.log('RESULT PASS', count, 'checks', tmp)
   process.exit(0)
-})().catch(error => { console.error(error); process.exit(1) })
+})().catch(error => { clearTimeout(watchdog); console.error(error); process.exit(1) })

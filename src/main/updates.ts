@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join, resolve, sep } from 'node:path'
 import os from 'node:os'
+import { StringDecoder } from 'node:string_decoder'
 import type { AppUpdateState } from '../shared/types'
 
 const OWNER = 'sPi-installer-v1'
@@ -11,7 +12,9 @@ const MAX_OUTPUT = 2 * 1024 * 1024
 export type InstallerRunner = (args: string[], progress?: (line: string) => void) => Promise<unknown>
 
 /** Preserve a custom managed root; manual application bundles migrate without being overwritten. */
-export function updateRoot(executable: string, platform = process.platform, home = os.homedir(), dataHome = process.env.XDG_DATA_HOME || join(home, '.local', 'share')): string {
+export function updateRoot(executable: string, platform = process.platform, home = os.homedir(), dataHome = platform === 'win32'
+  ? process.env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+  : process.env.XDG_DATA_HOME || join(home, '.local', 'share')): string {
   let directory = dirname(executable)
   for (let i = 0; i < 12; i++) {
     try {
@@ -25,7 +28,7 @@ export function updateRoot(executable: string, platform = process.platform, home
     directory = parent
   }
   if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'sPi')
-  return join(dataHome, 'spi')
+  return join(dataHome, platform === 'win32' ? 'sPi' : 'spi')
 }
 
 /** Direct relaunches do not have a CLI parent to protect the running runtime from uninstall. */
@@ -61,26 +64,32 @@ export function installerRunner(executable: string, installer: string): Installe
     const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
     for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'ELECTRON_VITE_DEV_SERVER_URL', 'SPI_RELEASE_REPOSITORY', 'SPI_RELEASE_BASE_URL', 'SPI_RELEASE_API_URL', 'SPI_ALLOW_TEST_HTTP', 'SPI_INSTALL_ROOT', 'SPI_BIN_DIR']) delete env[name]
     const child = spawn(executable, [installer, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-    let stdout = '', stderr = '', pending = '', settled = false
+    let stdout = '', stderr = '', pending = '', settled = false, stdoutBytes = 0
+    const stdoutDecoder = new StringDecoder('utf8'), stderrDecoder = new StringDecoder('utf8')
     const finish = (error?: Error, result?: unknown) => {
       if (settled) return
       settled = true; clearTimeout(timer)
       if (error) reject(error); else accept(result)
     }
     const timer = setTimeout(() => { child.kill(); finish(new Error('Update installer timed out')) }, 65 * 60 * 1000)
-    child.stdout.on('data', chunk => {
-      stdout += chunk.toString()
-      if (Buffer.byteLength(stdout) > MAX_OUTPUT) { child.kill(); finish(new Error('Invalid installer output')) }
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return
+      stdoutBytes += chunk.length
+      if (stdoutBytes > MAX_OUTPUT) { child.kill(); finish(new Error('Invalid installer output')); return }
+      stdout += stdoutDecoder.write(chunk)
     })
-    child.stderr.on('data', chunk => {
-      const text = chunk.toString()
+    const report = (text: string) => {
       stderr = (stderr + text).slice(-8192)
       pending = (pending + text).slice(-8192)
       const lines = pending.split(/\r?\n/); pending = lines.pop() || ''
       for (const line of lines) if (line.startsWith('[sPi] ')) progress?.(line.slice(6))
-    })
+    }
+    child.stderr.on('data', (chunk: Buffer) => { if (!settled) report(stderrDecoder.write(chunk)) })
     child.once('error', error => finish(error))
     child.once('close', code => {
+      if (settled) return
+      stdout += stdoutDecoder.end(); report(stderrDecoder.end())
+      if (pending.startsWith('[sPi] ')) progress?.(pending.slice(6))
       if (code !== 0) return finish(new Error(stderr.trim().slice(-2000) || 'Update installer failed'))
       try { finish(undefined, JSON.parse(stdout)) } catch { finish(new Error('Invalid installer response')) }
     })
@@ -88,11 +97,12 @@ export function installerRunner(executable: string, installer: string): Installe
 }
 
 /** Prefer an existing owned command; never overwrite a user's unrelated PATH entry. */
-export function updateBinDirectory(root: string, home = os.homedir()): string {
+export function updateBinDirectory(root: string, home = os.homedir(), platform = process.platform): string {
+  const command = platform === 'win32' ? 'spi.cmd' : 'spi'
   try {
     const record = JSON.parse(readFileSync(join(root, 'install-state.json'), 'utf8'))
     if (record.owner === OWNER && Array.isArray(record.shims)) for (const item of record.shims) {
-      if (typeof item.path !== 'string' || !item.path.endsWith(sep + 'spi')) continue
+      if (typeof item.path !== 'string' || !item.path.endsWith(sep + command)) continue
       try {
         const stat = lstatSync(item.path)
         if (stat.isFile() && !stat.isSymbolicLink() && createHash('sha256').update(readFileSync(item.path)).digest('hex') === item.sha256) return dirname(item.path)
@@ -100,7 +110,7 @@ export function updateBinDirectory(root: string, home = os.homedir()): string {
     }
   } catch { /* No managed command yet. */ }
   const normal = join(home, '.local', 'bin')
-  try { lstatSync(join(normal, 'spi')); return join(root, 'bin') } catch { return normal }
+  try { lstatSync(join(normal, command)); return join(root, 'bin') } catch { return normal }
 }
 
 interface Options {
@@ -117,9 +127,13 @@ export class AppUpdates {
   private checking: Promise<AppUpdateState> | null = null
   private installing: Promise<AppUpdateState> | null = null
   private executable: string | null = null
+  private platform: NodeJS.Platform
+  private command: string
   constructor(private options: Options) {
+    this.platform = options.target.split('-')[0] as NodeJS.Platform
+    this.command = this.platform === 'win32' ? 'spi.cmd' : 'spi'
     this.state = { phase: 'idle', currentVersion: options.version, target: options.target, installRoot: options.root,
-      commandPath: join(updateBinDirectory(options.root, options.home), 'spi') }
+      commandPath: join(updateBinDirectory(options.root, options.home, this.platform), this.command) }
   }
   snapshot(): AppUpdateState { return { ...this.state } }
   get busy(): boolean { return this.state.phase === 'installing' }
@@ -149,7 +163,7 @@ export class AppUpdates {
     if (this.checking || !this.state.available || !this.state.supported || !this.state.version) return Promise.reject(new Error('Check for a supported update first'))
     const version = this.state.version
     this.publish({ phase: 'installing', error: undefined, progress: undefined, percent: 0 })
-    const binDirectory = updateBinDirectory(this.options.root, this.options.home)
+    const binDirectory = updateBinDirectory(this.options.root, this.options.home, this.platform)
     this.installing = this.options.run(['install', '--version', version, '--install-dir', this.options.root, '--bin-dir', binDirectory, '--json'], line => {
       const match = /\((\d+)%\)/.exec(line)
       this.publish({ progress: line, ...(match ? { percent: Math.min(100, Number(match[1])) } : {}) })
@@ -161,7 +175,7 @@ export class AppUpdates {
         resolve(result.entryPath) !== resolve(directory, result.entry) || !statSync(result.entryPath).isFile() ||
         !realpathSync(result.entryPath).startsWith(realpathSync(directory) + sep)) throw new Error('Installed runtime validation failed')
       this.executable = result.entryPath
-      return this.publish({ phase: 'ready', percent: 100, progress: undefined, error: undefined, commandPath: join(binDirectory, 'spi') })
+      return this.publish({ phase: 'ready', percent: 100, progress: undefined, error: undefined, commandPath: join(binDirectory, this.command) })
     }).catch(error => this.publish({ phase: 'error', error: String(error) })).finally(() => { this.installing = null })
     return this.installing
   }

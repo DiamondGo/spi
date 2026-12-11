@@ -13,7 +13,7 @@ else {
   let core: ApplicationCore | undefined, exiting = false
   const pendingLaunches: Array<{ argv: string[]; cwd: string }> = []
   const secondary = (_event: Electron.Event, argv: string[], cwd: string) => {
-    if (exiting) return
+    if (exiting || core?.state === 'disposed') return
     if (core?.state === 'started') core.handleLaunch(argv, cwd)
     else pendingLaunches.push({ argv: [...argv], cwd })
   }
@@ -27,7 +27,9 @@ else {
     const home = resolve(os.homedir())
     const paths: ApplicationCorePaths = {
       userData: app.getPath('userData'), home,
-      dataHome: resolve(process.env.XDG_DATA_HOME || join(home, '.local', 'share')),
+      dataHome: resolve(process.platform === 'win32'
+        ? process.env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+        : process.env.XDG_DATA_HOME || join(home, '.local', 'share')),
       mainDirectory: __dirname, resourcesDirectory: process.resourcesPath || __dirname
     }
     const environment: ApplicationCoreEnvironment = {

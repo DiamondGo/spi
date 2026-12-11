@@ -82,6 +82,7 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
       for(const file of ['agents/agentWorkspace','remote/agentHostProtocol','remote/agentClientProtocol','config/agentStateStore','config/agentBootstrap','config/agentRemoteMetadata','remote/agentProtocol'])Object.assign(services,load('src/main/'+file+'.ts'))
       Object.assign(services,load('src/shared/agent/bootstrap.ts'))
       services.findPi=async()=>'/test/pi'
+      services.CursorAgentBackend=class {} // Passive registration is unrelated to the close/settings fixture.
       return services
     } }
     if (name === './settings') return { SettingsStore, themeChrome }
@@ -229,6 +230,32 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
     const file = path.join(tmp, 'cannot-replace-directory'), store = new SettingsStore(file)
     fs.mkdirSync(file); assert.throws(() => store.update({ theme: 'light' }))
     assert.equal(store.get().theme, 'dark')
+  })
+  await check('settings and placement writes fsync, clean up failed replacements, and retry Windows EPERM', () => {
+    const { trackWindowState, loadWindowState } = load('src/main/windowState.ts')
+    const settingsFile = path.join(tmp, 'durable/settings.json'), placementFile = path.join(tmp, 'durable/placement.json')
+    const store = new SettingsStore(settingsFile), win = new EventEmitter()
+    Object.assign(win, { isMaximized: () => false, isDestroyed: () => false, isFullScreen: () => false,
+      isMinimized: () => false, getNormalBounds: () => ({ x: 40, y: 60, width: 800, height: 600 }) })
+    trackWindowState(win, placementFile)
+    const sync = fs.fsyncSync, rename = fs.renameSync, descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    let syncs = 0, attempts = 0
+    fs.fsyncSync = (...args) => { syncs++; return sync(...args) }
+    try {
+      store.update({ theme: 'light' }); win.emit('close')
+      assert.ok(syncs >= 2, 'both payloads must be fsynced')
+      assert.deepEqual(loadWindowState(placementFile, []).bounds, win.getNormalBounds())
+      const saved = fs.readFileSync(settingsFile, 'utf8')
+      fs.renameSync = () => { throw Object.assign(Error('synthetic write failure'), { code: 'EIO' }) }
+      assert.throws(() => store.update({ theme: 'dark' }), /synthetic/)
+      assert.equal(store.get().theme, 'light'); assert.equal(fs.readFileSync(settingsFile, 'utf8'), saved)
+      assert.equal(fs.readdirSync(path.dirname(settingsFile)).some(name => name.endsWith('.tmp')), false)
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' })
+      fs.renameSync = (...args) => { if (++attempts === 1) throw Object.assign(Error('indexer'), { code: 'EPERM' }); return rename(...args) }
+      store.update({ language: 'zh' }); assert.equal(attempts, 2)
+      assert.equal(new SettingsStore(settingsFile).get().language, 'zh')
+      attempts = 0; win.emit('close'); assert.equal(attempts, 2, 'window state must use the same retry policy')
+    } finally { fs.fsyncSync = sync; fs.renameSync = rename; Object.defineProperty(process, 'platform', descriptor); win.emit('closed') }
   })
   await check('all three native title-bar palettes exist', () => {
     assert.deepEqual(Object.keys(themeChrome), ['dark', 'light', 'high-contrast'])

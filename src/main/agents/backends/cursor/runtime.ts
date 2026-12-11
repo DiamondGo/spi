@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AgentOperationError } from '../../../../shared/agent/types'
+import { CURSOR_STREAM_LIMIT, CursorLimitError } from './limits'
 
 export interface CursorLauncher { readonly path: string; readonly signature: string; readonly version: string; readonly promptRoute: 'agent' }
 /** The dedicated chat action has no command tree in the verified Cursor CLI.
@@ -59,7 +60,8 @@ export async function findCursorLauncher(locations?: readonly string[], signal?:
   }
   throw new AgentOperationError('unavailable')
 }
-export interface CursorExit { code: number | null; stopped: boolean; malformed: boolean; stderr: string }
+/** `limited`: a per-turn resource guard stopped the run (retryable). `malformed`: corrupt/foreign traffic (fail closed). */
+export interface CursorExit { code: number | null; stopped: boolean; malformed: boolean; limited: boolean; stderr: string }
 export interface CursorProcess { started: Promise<void>; closed: Promise<CursorExit>; stop(): void }
 /** One owned, non-interactive turn. No shell, permission bypass, automatic retry or native RPC tunnel. */
 export function runCursor(launcher: CursorLauncher, cwd: string, chatId: string | undefined, text: string, onLine: (value: unknown) => void, model?: string): CursorProcess {
@@ -73,7 +75,7 @@ export function runCursor(launcher: CursorLauncher, cwd: string, chatId: string 
   args.push(launcher.promptRoute, '--', text)
   const grouped = process.platform !== 'win32'
   const child = spawn(launcher.path, args, { cwd, env: cursorEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], shell: false, detached: grouped, windowsHide: true })
-  let stopped = false, malformed = false, ended = false, pending = '', stderr = '', bytes = 0
+  let stopped = false, malformed = false, limited = false, ended = false, pending = '', stderr = '', bytes = 0
   const timers: Array<ReturnType<typeof setTimeout>> = [], decoder = new StringDecoder('utf8')
   const signal = (value: NodeJS.Signals) => {
     if (ended || !child.pid) return
@@ -90,17 +92,17 @@ export function runCursor(launcher: CursorLauncher, cwd: string, chatId: string 
     if (Buffer.byteLength(line) > 2 * 1024 * 1024) throw new Error('frame-limit')
     onLine(JSON.parse(line))
   }
-  const fail = () => { malformed = true; stop() }
+  const fail = (error?: unknown) => { if (error instanceof CursorLimitError) limited = true; else malformed = true; stop() }
   child.stdout.on('data', (data: Buffer) => {
-    if (malformed) return
+    if (malformed || limited) return
     try {
       bytes += data.length
-      if (bytes > 64 * 1024 * 1024) throw new Error('stream-limit')
+      if (bytes > CURSOR_STREAM_LIMIT) throw new CursorLimitError('stream-limit')
       pending += decoder.write(data)
       let at: number
       while ((at = pending.indexOf('\n')) >= 0) { const line = pending.slice(0, at); pending = pending.slice(at + 1); parse(line) }
       if (pending.length > 2 * 1024 * 1024) throw new Error('frame-limit')
-    } catch { fail() }
+    } catch (error) { fail(error) }
   })
   child.stderr.on('data', data => { stderr = (stderr + String(data)).slice(-8192) })
   const started = new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', () => reject(new AgentOperationError('unavailable'))) })
@@ -108,9 +110,21 @@ export function runCursor(launcher: CursorLauncher, cwd: string, chatId: string 
   void started.catch(() => {})
   const closed = new Promise<CursorExit>(resolve => {
     child.once('close', code => {
-      if (!malformed) { try { pending += decoder.end(); if (pending) parse(pending) } catch { malformed = true } }
+      if (!malformed && !limited) {
+        try {
+          pending += decoder.end()
+          if (pending.trim()) {
+            // An owned stop (SIGINT/TERM/KILL) can cut the final line mid-frame. That unterminated
+            // fragment is expected and discarded; complete corrupt lines were already fatal above.
+            if (Buffer.byteLength(pending) > 2 * 1024 * 1024) throw new Error('frame-limit')
+            let value: unknown
+            try { value = JSON.parse(pending) } catch (error) { if (stopped && error instanceof SyntaxError) value = undefined; else throw error }
+            if (value !== undefined) onLine(value)
+          }
+        } catch (error) { if (error instanceof CursorLimitError) limited = true; else malformed = true }
+      }
       ended = true; for (const timer of timers) clearTimeout(timer)
-      resolve({ code, stopped, malformed, stderr })
+      resolve({ code, stopped, malformed, limited, stderr })
     })
   })
   return { started, closed, stop }

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { dirname } from 'path'
+import { existsSync, readFileSync } from 'fs'
+import { updateJsonObject } from './config/atomicJson'
 import type { AppSettings, AppTheme } from '../shared/types'
 
 export const defaultSettings: AppSettings = { theme: 'dark', language: 'en', confirmOnExit: true }
@@ -33,9 +33,7 @@ export class SettingsStore {
       throw new Error('Invalid sPi settings')
     }
     const next = { ...this.settings, ...patch }
-    mkdirSync(dirname(this.file), { recursive: true })
-    writeFileSync(this.file + '.tmp', JSON.stringify(next, null, 2), { mode: 0o600 })
-    renameSync(this.file + '.tmp', this.file)
+    updateJsonObject(this.file, data => { Object.assign(data, next) }, { recoverCorrupt: true })
     this.settings = next
     return this.get()
   }

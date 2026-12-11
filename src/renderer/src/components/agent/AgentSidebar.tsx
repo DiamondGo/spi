@@ -19,13 +19,39 @@ import {
 import { AgentTooltipControl, Icon } from './AgentIcons'
 import { useAgentSessionActions, type AgentActionTarget } from './AgentSessionActions'
 
-interface MergedSessionRow {
+export interface MergedSessionRow {
   rowKey: string
   reference?: AgentPersistentReference
   liveTab?: AgentTabState
   cwd: string
   label: string
   updatedAt?: number
+}
+
+function isImeComposing(e: React.KeyboardEvent): boolean {
+  return Boolean((e.nativeEvent as KeyboardEvent & { isComposing?: boolean }).isComposing) || e.keyCode === 229
+}
+
+/**
+ * A row backed by a live binding just activates its tab. A tab detached from its host (closed
+ * elsewhere and kept only for its unsent draft) is reopened from its reference with the draft
+ * migrated, instead of being a dead end. If that fails the tab is still shown so the draft stays reachable.
+ */
+export async function openSessionRow(
+  store: Pick<AgentStore, 'setActiveTab' | 'openHistoryEntry' | 'reopenDetachedTab'>,
+  row: Pick<MergedSessionRow, 'liveTab' | 'reference'>,
+  cwd: string
+): Promise<void> {
+  const tab = row.liveTab
+  if (tab) {
+    if (!tab.binding && tab.restoreReference && !tab.unavailableItemId) {
+      const reopened = await store.reopenDetachedTab(tab.key)
+      if (reopened) return
+    }
+    store.setActiveTab(tab.key)
+    return
+  }
+  if (row.reference) await store.openHistoryEntry(row.reference, cwd)
 }
 
 function rowReferenceKey(ref: AgentPersistentReference): string {
@@ -203,10 +229,8 @@ export function AgentSidebar({
       {state.viewMode === 'dir' ? (
         <AgentSidebarSplit
           value={state.sidebarSplit}
-          onChange={val => {
-            store.setSidebarSplit(val)
-            onPersistLayout()
-          }}
+          onChange={val => store.setSidebarSplit(val)}
+          onCommit={onPersistLayout}
         >
           <div className="sidebar-section">
             <AgentDirectoryTree
@@ -248,13 +272,19 @@ export function AgentSidebar({
   )
 }
 
+/**
+ * `onChange` is the live, cheap update (every pointer move keeps the UI following the cursor);
+ * `onCommit` persists the layout once, when a drag/keyboard/double-click adjustment is finished.
+ */
 function AgentSidebarSplit({
   value,
   onChange,
+  onCommit,
   children,
 }: {
   value: number
   onChange(value: number): void
+  onCommit(): void
   children: [React.ReactNode, React.ReactNode]
 }): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
@@ -292,9 +322,19 @@ function AgentSidebarSplit({
         onPointerUp={e => {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId)
+            onCommit()
           }
         }}
-        onDoubleClick={() => onChange(0.5)}
+        onPointerCancel={e => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+            onCommit()
+          }
+        }}
+        onDoubleClick={() => {
+          onChange(0.5)
+          onCommit()
+        }}
         onKeyDown={e => {
           if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) {
             e.preventDefault()
@@ -306,6 +346,7 @@ function AgentSidebarSplit({
                   )
             const r = host.current?.getBoundingClientRect()
             onChange(r ? splitAtPointer(r.top + next * r.height, r.top, r.height) : next)
+            onCommit()
           }
         }}
       />
@@ -584,13 +625,7 @@ function AgentSessionList({
   }
 
   async function openRow(row: MergedSessionRow): Promise<void> {
-    if (row.liveTab) {
-      store.setActiveTab(row.liveTab.key)
-      return
-    }
-    if (row.reference) {
-      await store.openHistoryEntry(row.reference, row.cwd || dir!)
-    }
+    await openSessionRow(store, row, row.cwd || dir!)
   }
 
   return (
@@ -604,6 +639,8 @@ function AgentSessionList({
             value={pathDraft}
             onChange={e => setPathDraft(e.target.value)}
             onKeyDown={e => {
+              // Enter/Escape during IME composition confirm/cancel the candidate, not the jump.
+              if (isImeComposing(e)) return
               if (e.key === 'Enter') {
                 e.preventDefault()
                 void commitPathJump()
@@ -779,13 +816,7 @@ function AgentRecentSessions({
   }
 
   async function openRow(row: MergedSessionRow): Promise<void> {
-    if (row.liveTab) {
-      store.setActiveTab(row.liveTab.key)
-      return
-    }
-    if (row.reference) {
-      await store.openHistoryEntry(row.reference, row.cwd || homeDir)
-    }
+    await openSessionRow(store, row, row.cwd || homeDir)
   }
 
   function renderItem(row: MergedSessionRow): React.JSX.Element {

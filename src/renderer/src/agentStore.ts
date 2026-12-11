@@ -347,6 +347,7 @@ export class AgentStore {
     { generation: number; promise: Promise<AgentTabState> }
   >()
   private readonly openingDirectories = new Map<string, Promise<AgentTabState | null>>()
+  private readonly detachedReopens = new Map<string, { activate: boolean; promise: Promise<AgentTabState | null> }>()
   private readonly unsubscribes: Array<() => void> = []
   private restoreFlight: { epoch: number; promise: Promise<void> } | null = null
   private initFlight: { epoch: number; promise: Promise<void> } | null = null
@@ -521,6 +522,7 @@ export class AgentStore {
     this.readyLayoutAttaching = false
     this.attachFlights.clear()
     this.openingDirectories.clear()
+    this.detachedReopens.clear()
     for (const off of this.unsubscribes) {
       try {
         off()
@@ -1436,6 +1438,46 @@ export class AgentStore {
       return null
     }
     return this.attachBinding(matched, { activate })
+  }
+
+  /**
+   * A tab whose session was closed by the host keeps only a restoreReference (so an unsent draft
+   * survives). Reopen it from that reference and carry the draft/images/send mode over to the
+   * resulting live tab, so a history click is never a dead end and never discards user input.
+   */
+  reopenDetachedTab(tabKey: string, activate = true): Promise<AgentTabState | null> {
+    const pending = this.detachedReopens.get(tabKey)
+    if (pending) { pending.activate ||= activate; return pending.promise }
+    const dead = this.state.tabs[tabKey]
+    if (!dead || dead.binding || !dead.restoreReference || dead.unavailableItemId) return Promise.resolve(null)
+    const epoch = this.mountEpoch
+    const flight = { activate, promise: undefined as unknown as Promise<AgentTabState | null> }
+    flight.promise = Promise.resolve().then(async () => {
+      const next = await this.openHistoryEntry(dead.restoreReference!, dead.cwd, false)
+      if (!next || this.disposed || this.mountEpoch !== epoch || this.detachedReopens.get(tabKey) !== flight) return null
+      // Read after the await: the user may have continued typing or removed the placeholder meanwhile.
+      const current = this.state.tabs[tabKey]
+      if (next.key !== tabKey && current && !current.binding && samePersistentReference(current.restoreReference, dead.restoreReference)) {
+        const preserved = current.ui
+        if (preserved.draft.length || preserved.pendingImages.length) {
+          this.patchTab(next.key, tab => ({
+            ...tab,
+            ui: {
+              ...tab.ui,
+              draft: [preserved.draft, tab.ui.draft].filter(text => text.length).join('\n\n'),
+              draftRevision: tab.ui.draftRevision + 1,
+              pendingImages: [...preserved.pendingImages, ...tab.ui.pendingImages],
+              sendMode: preserved.sendMode,
+            },
+          }))
+        }
+        this.removeTabInternal(tabKey)
+      }
+      if (flight.activate && this.state.tabs[next.key]) this.setActiveTab(next.key)
+      return this.state.tabs[next.key] ?? null
+    }).finally(() => { if (this.detachedReopens.get(tabKey) === flight) this.detachedReopens.delete(tabKey) })
+    this.detachedReopens.set(tabKey, flight)
+    return flight.promise
   }
 
   /** Core attach flow: subscribe BEFORE snapshot, preserving UI state across generation/reconnects. */

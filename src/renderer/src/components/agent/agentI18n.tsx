@@ -27,6 +27,8 @@ const messageErrorLabels: Record<AgentMessageErrorCode, string> = {
 const notificationLabels: Readonly<Record<string, string>> = {
   'cursor-stop-unconfirmed': '已请求停止 Cursor CLI；尚未确认外部工具已经结束。',
   'cursor-history-unavailable': 'Cursor CLI 无法读取续聊前的历史；只显示本次打开后产生的输出。',
+  'cursor-launcher-unavailable': 'Cursor CLI 启动器已被替换或移除，无法重新定位；请确认 Cursor CLI 已安装后重试。',
+  'cursor-turn-limit': 'Cursor CLI 单轮输出超过资源上限，已停止本轮；尚未确认外部工具已经结束。可以重试或继续下一轮。',
 }
 const syncReasonLabels: Record<AgentSyncReason, string> = {
   initializing: '同步原因：正在初始化', gap: '同步原因：事件序号缺口',

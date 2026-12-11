@@ -6,6 +6,7 @@ import { realpathSync } from 'fs'
 import { pathToFileURL } from 'url'
 import type { PiRecord } from '../../../../shared/types'
 import { piInvocation } from './invocation'
+import { killProcessTree } from './processTree'
 import { assertAgentOperation, runAgentBackground } from '../../agentOperationLease'
 
 interface CommandResponse extends PiRecord { command: string; success: boolean; data?: unknown; error?: string }
@@ -35,7 +36,10 @@ export class PiRuntime {
   onStderr: (text: string) => void = () => {}
   private decoder = new StringDecoder('utf8')
   private stderrDecoder = new StringDecoder('utf8')
-  private buffer = ''
+  // Keep chunks separate: searching even only the new suffix of a concatenated string forces V8
+  // to flatten the whole rope on every chunk, which is still quadratic for large RPC frames.
+  private frameParts: string[] = []
+  private frameChars = 0
   private discardingFrame = false
   private pending = new Map<string, Pending>()
   private exited = false
@@ -119,7 +123,7 @@ export class PiRuntime {
     this.stdoutClosed = true
     clearTimeout(this.outputTimer); this.outputTimer = undefined
     // A frame without LF is incomplete. Keep the decoder/buffer across exit, not across EOF.
-    this.decoder.end(); this.buffer = ''
+    this.decoder.end(); this.frameParts = []; this.frameChars = 0
     this.failStream(new Error('Pi RPC output stream closed'))
     this.notifyDrained()
   }
@@ -151,17 +155,27 @@ export class PiRuntime {
   }
   private onData(data: Buffer): void {
     if (this.stdoutClosed) return
-    let text = this.decoder.write(data)
-    if (this.discardingFrame) {
-      const end = text.indexOf('\n')
-      if (end < 0) return
-      this.discardingFrame = false; text = text.slice(end + 1)
-    }
-    this.buffer += text
-    let start = 0, index: number
-    while (!this.stdoutClosed && (index = this.buffer.indexOf('\n', start)) >= 0) {
-      const line = this.buffer.slice(start, index).replace(/\r$/, '')
-      start = index + 1
+    const text = this.decoder.write(data)
+    let start = 0
+    while (!this.stdoutClosed && start < text.length) {
+      const index = text.indexOf('\n', start), end = index < 0 ? text.length : index
+      if (this.discardingFrame) {
+        if (index < 0) return
+        this.discardingFrame = false; start = index + 1; continue
+      }
+      const part = text.slice(start, end)
+      this.frameChars += part.length
+      if (this.frameChars > MAX_FRAME_CHARS) {
+        this.frameParts = []; this.frameChars = 0; this.discardingFrame = index < 0
+        this.failStream(new Error('Pi RPC frame exceeded 64 MiB'))
+        try { this.onStderr('Pi sent an RPC frame larger than 64 MiB; it was discarded.') } catch { /* Diagnostics only. */ }
+        if (index < 0) return
+        start = index + 1; continue
+      }
+      if (part) this.frameParts.push(part)
+      if (index < 0) return
+      const line = this.frameParts.join('').replace(/\r$/, '')
+      this.frameParts = []; this.frameChars = 0; start = index + 1
       if (!line.trim()) continue
       let record: PiRecord
       try {
@@ -179,14 +193,6 @@ export class PiRuntime {
         try { this.onEvent(record) }
         catch { try { this.onStderr('sPi failed to handle a Pi event; continuing with the next one.') } catch { /* Diagnostics only. */ } }
       }
-    }
-    if (this.stdoutClosed) return // endOutput() already discarded the incomplete tail.
-    this.buffer = start ? this.buffer.slice(start) : this.buffer
-    if (this.buffer.length > MAX_FRAME_CHARS) {
-      // The rest of this frame is dropped up to its LF; commands fail so the session asks for recovery.
-      this.buffer = ''; this.discardingFrame = true
-      this.failStream(new Error('Pi RPC frame exceeded 64 MiB'))
-      try { this.onStderr('Pi sent an RPC frame larger than 64 MiB; it was discarded.') } catch { /* Diagnostics only. */ }
     }
   }
 
@@ -241,7 +247,9 @@ export class PiRuntime {
     const wait = this.waitForExit()
     if (!this.exited && !this.killRequested) {
       this.killRequested = true
-      try { this.child.kill('SIGKILL') } catch { this.rejectTermination?.(new Error('Pi process termination failed')) }
+      // Takes Pi's bash-tool descendants with it; a plain child.kill('SIGKILL') orphans them.
+      // Synchronous when there is no PID to resolve a tree for.
+      killProcessTree(this.child).catch(() => this.rejectTermination?.(new Error('Pi process termination failed')))
     }
     return wait
   }

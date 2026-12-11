@@ -47,6 +47,7 @@ export class CursorAgentBackend implements AgentBackendDefinition {
         const session = this.session(id)
         let committed = false
         try {
+          if (!session.busy && session.launcherNeedsRefresh()) await session.refreshLauncher()
           this.admit(session, 'deliver')
           if (!handoff.canHandoff()) return { status: 'not-sent', reason: 'queue-state' }
           await session.start({ id: item.id, text: item.text, images: item.images }, {
@@ -71,7 +72,9 @@ export class CursorAgentBackend implements AgentBackendDefinition {
       deliver: async (id, text, mode, images) => { if (mode !== 'normal') unsupported(); return session(id).start({ id: 'direct', text, images }) },
       stop: id => session(id).cancel(), cancel: id => session(id).cancel(),
       submitMessage: async (id, message) => {
-        const owner = session(id); this.admit(owner, 'enqueue')
+        const owner = session(id)
+        if (!owner.busy && owner.launcherNeedsRefresh()) await owner.refreshLauncher()
+        this.admit(owner, 'enqueue')
         if (message.images?.length) unsupported()
         owner.validateText(message.text)
         return queue.submit(id, message)
@@ -215,13 +218,46 @@ export class CursorSession implements AgentBackendSession {
     this.validateOwner()
     return structuredClone({ sequence: this.sequence, identity: this.identity, cwd: this.cwd, state: this.state, capabilities: this.capabilities, messages: this.projection.messages, tools: this.projection.tools, interactions: [] })
   }
+  private launcherFault = false
+  launcherNeedsRefresh(): boolean {
+    if (this.launcherFault) return true
+    try { validateCursorLauncher(this.launcher!); return false } catch { return true }
+  }
+  /** Re-select the launcher after a CLI self-update/replacement. A launcher that cannot be re-selected is
+   * reported as an unresponsive transport (never left "healthy"), and a later successful refresh clears it.
+   */
+  async refreshLauncher(): Promise<void> {
+    this.validateOwner()
+    try { validateCursorLauncher(this.launcher!) } catch {
+      let next: CursorLauncher | undefined
+      try { next = await this.backend.resolve() } catch { /* Reported below. */ }
+      this.validateOwner()
+      if (!next) {
+        if (!this.launcherFault && !this.busy) {
+          this.launcherFault = true
+          // Publish the explanation before transport invalidation makes the projection refuse ordinary deltas.
+          this.emit({ type: 'notification', notification: { id: `${this.identity.sessionId}:launcher`, level: 'warning', code: 'cursor-launcher-unavailable', message: 'Cursor CLI 启动器已被替换或移除，无法重新定位；请确认 Cursor CLI 已安装后重试。' } })
+          this.state.transport = { status: 'unresponsive' }; this.publishState()
+        }
+        throw new AgentOperationError('unavailable')
+      }
+      this.launcher = next
+    }
+    if (this.launcherFault) {
+      this.launcherFault = false
+      if (this.state.transport.status === 'unresponsive') { this.state.transport = { status: 'healthy' }; this.publishState() }
+    }
+  }
   validateText(text: string): void { if (typeof text !== 'string' || !text.trim() || text.includes('\0') || Buffer.byteLength(text) > 64 * 1024) throw new AgentOperationError('invalid-request') }
   submit(message: AgentBackendSubmission): Promise<AgentBackendSubmissionResult> { return this.start(message) }
   async start(message: AgentBackendSubmission, handoff?: AgentOutboxHandoff): Promise<AgentBackendSubmissionResult> {
     this.validateOwner(); this.validateText(message.text)
     validateMessageContent(message.text, message.images)
     if (message.images.length) unsupported()
-    this.backend.admit(this, 'deliver')
+    // The launcher may have been replaced by a CLI self-update since this tab opened. Refresh BEFORE the
+    // final admission/commit; everything from admission to the first native write below stays synchronous.
+    if (!this.busy && this.launcherNeedsRefresh()) await this.refreshLauncher()
+    this.validateOwner(); this.backend.admit(this, 'deliver')
     if (this.requestedModel && !this.models.has(this.requestedModel.key)) throw new AgentOperationError('unavailable')
     validateCursorLauncher(this.launcher!)
     const taskId = `${this.identity.sessionId}:task:${++this.turn}`
@@ -249,11 +285,15 @@ export class CursorSession implements AgentBackendSession {
     void process.closed.then(exit => {
       if (this.process !== process) return
       clearInterval(this.monitor); this.monitor = undefined; this.process = undefined
-      const cancelled = (this.stopping || exit.stopped) && !exit.malformed
-      const success = !exit.malformed && !cancelled && exit.code === 0 && this.projection.sawResult && this.projection.resultSucceeded
+      // A resource-limit stop is also an owned stop, but it is a failed turn, not a user cancellation.
+      const cancelled = (this.stopping || exit.stopped) && !exit.malformed && !exit.limited
+      const success = !exit.malformed && !exit.limited && !cancelled && exit.code === 0 && this.projection.sawResult && this.projection.resultSucceeded
       this.projection.finish(success ? 'completed' : cancelled ? 'cancelled' : 'failed', this.projection.resultError !== 'unknown' ? this.projection.resultError : cursorError(exit.stderr))
       this.stopping = false; this.state.execution = 'idle'; this.state.task = { id: taskId, status: 'settled', outcome: success ? 'completed' : cancelled ? 'cancelled' : 'failed' }
-      if (!this.nativeId || exit.malformed) { this.state.ready = false; this.state.transport = { status: 'exited' } }
+      // Only corrupt traffic, or an unexplained failure before any chat identity existed, retires the session.
+      // An owned stop/limit before system/init proves nothing about the CLI: the next turn simply starts a new chat.
+      if (exit.malformed || !this.nativeId && !cancelled && !exit.limited) { this.state.ready = false; this.state.transport = { status: 'exited' } }
+      if (exit.limited) this.emit({ type: 'notification', notification: { id: `${taskId}:limit`, level: 'warning', code: 'cursor-turn-limit', message: 'Cursor CLI 单轮输出超过资源上限，已停止本轮；尚未确认外部工具已经结束。可以重试或继续下一轮。' } })
       this.publishState()
       if (!success) this.pauseQueue()
       if (!this.disposed && !this.frozen) this.backend.outbox.activity(this.identity.sessionId, false)
@@ -281,6 +321,8 @@ export class CursorSession implements AgentBackendSession {
   }
   async answer(_id: string, _answer: AgentInteractionAnswer): Promise<void> { unsupported() }
   private async listModels(): Promise<AgentModelDescriptor[]> {
+    this.validateOwner()
+    if (this.launcherNeedsRefresh()) await this.refreshLauncher()
     this.validateOwner(); validateCursorLauncher(this.launcher!)
     const controller = new AbortController(), read = cursorRead(this.launcher!.path, ['--list-models'], this.cwd, controller.signal)
     this.reads.set(controller, read)

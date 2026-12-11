@@ -231,9 +231,14 @@ export function AgentContextMenu({
 }): React.JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState(position)
+  // Callers usually pass an inline onClose; keep the latest in a ref so the effect below (which
+  // measures, moves focus and registers global listeners) runs once per open/position, not per render.
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   useLayoutEffect(() => {
     const menu = ref.current
     if (!menu) return
+    const close = () => onCloseRef.current()
     const previous = document.activeElement as HTMLElement | null
     const bounds = menu.getBoundingClientRect()
     setAt({
@@ -242,27 +247,27 @@ export function AgentContextMenu({
     })
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     const outside = (event: Event) => {
-      if (!menu.contains(event.target as Node)) onClose()
+      if (!menu.contains(event.target as Node)) close()
     }
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        onClose()
+        close()
         previous?.focus()
       }
     }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape, true)
-    window.addEventListener('resize', onClose)
-    window.addEventListener('blur', onClose)
+    window.addEventListener('resize', close)
+    window.addEventListener('blur', close)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', escape, true)
-      window.removeEventListener('resize', onClose)
-      window.removeEventListener('blur', onClose)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('blur', close)
     }
-  }, [position, onClose])
+  }, [position.x, position.y])
 
   if (typeof document === 'undefined') return null
   return createPortal(

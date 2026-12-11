@@ -58,7 +58,7 @@
     "test:agent-local-api": "electron-vite build && node scripts/agent-local-api.test.cjs",
     "test:application-core": "electron-vite build && node scripts/application-core.test.cjs && node scripts/pi-environment.test.cjs",
     "test:pi-environment": "electron-vite build && node scripts/pi-environment.test.cjs",
-    "test:pi-runtime": "node scripts/pi-runtime.test.cjs",
+    "test:pi-runtime": "node scripts/pi-runtime.test.cjs && node scripts/pi-layer-regressions.test.cjs",
     "probe:pi-steer-compaction": "node scripts/pi-steer-compaction-probe.cjs",
     "test:pi-steer-compaction-probe": "node scripts/pi-steer-compaction-probe.test.cjs",
     "test:pi-backend": "node scripts/pi-backend.test.cjs",

@@ -21,7 +21,7 @@ if(process.argv[2]!=='--isolated'){
  const tool=(id,text='x',status='running')=>({id,messageId:'m',blockId:'b-'+id,name:'fixture',input:{},status,output:[{id:id+'-out',toolCallId:id,kind:'text',text}],fileChanges:[]})
  const progress=(revision,id='a',patch={})=>({agentBackendId:'fixture-memory',profileId:'test-profile',sessionId:'s',generation:1,revision,previousRevision:revision-1,change:{type:'tool',operation:'replace',tool:tool(id,'x'.repeat(revision))},...patch})
  function pty(){let data,exit;const p={pid:2147483000,writes:[],pause(){},resume(){},kill(){},resize(){},write(v){p.writes.push(v)},onData(fn){data=fn;return{dispose(){data=undefined}}},onExit(fn){exit=fn;return{dispose(){exit=undefined}}},data:v=>data?.(v),exit:()=>exit?.({exitCode:0})};return p}
- async function host(){
+ async function host(deps={}){
   const dir=fs.mkdtempSync(path.join(os.homedir(),'host-')),cwd=path.join(dir,'work');fs.mkdirSync(cwd)
   const api=new R.ApiRegistry(),manager=new R.AgentManager(),backend=new R.FixtureAgentBackend(),control={},ptys=[],identity=R.generateKeyPair(),store=R.createAgentStateStore(dir),bootstrap=R.createAgentBootstrap(dir,{store,isPairedHost:()=>false})
   await bootstrap.prepare();const begin=bootstrap.beginRestore('local:setup',{kind:'local'});assert.equal(begin.status,'granted');bootstrap.completeRestore('local:setup',{kind:'local'},begin.lease)
@@ -38,7 +38,7 @@ if(process.argv[2]!=='--isolated'){
   api.handle('fs:list-files',async (_caller,p)=>(await readdir(p,{withFileTypes:true})).filter(e=>!e.name.startsWith('.')).map(e=>({name:e.name,isDir:e.isDirectory()})))
   api.handle('evil:default-remote',()=>{throw Error('PRIVATE_DATA')});api.on('evil:send',()=>sendCalls.push('UNSAFE'))
   let h
-  const prepared=R.createAgentRemoteWorkspace({api,manager,bootstrap,store,hostEpoch:123,id:()=> 'host-id-'+ ++seq,windowHost:()=>({kind:'local'}),requireLocal:c=>{assert.equal(c.kind,'local')},emitLocal(){},createTerminals:emit=>new R.TerminalManager(emit,()=>{const p=pty();ptys.push(p);return p})},{dataDir:dir,backend:new R.LoopbackBackend(),identity:()=>identity,hostName:()=> 'Fixture host',changed(){if(h&&control.trackUi)control.uiChanges.push(h.remote.hasLiveUi(control.trackUi))}})
+  const prepared=R.createAgentRemoteWorkspace({api,manager,bootstrap,store,hostEpoch:123,id:()=> 'host-id-'+ ++seq,windowHost:()=>({kind:'local'}),requireLocal:c=>{assert.equal(c.kind,'local')},emitLocal(){},createTerminals:emit=>new R.TerminalManager(emit,()=>{const p=pty();ptys.push(p);return p})},{dataDir:dir,backend:new R.LoopbackBackend(),identity:()=>identity,hostName:()=> 'Fixture host',...deps,changed(){if(h&&control.trackUi)control.uiChanges.push(h.remote.hasLiveUi(control.trackUi))}})
   await prepared.host.setEnabled(true)
   h={...prepared,dir,cwd,api,manager,backend,control,ptys,identity,handlerCalls,sendCalls,clients:[],async raw(device=R.generateKeyPair(),hello=true,protocol=3){
    let address,opts;if(prepared.host.snapshot().devices.some(d=>d.id===R.keyFingerprint(device.publicKey))){address=h.address;opts={mode:'resume',identity:device,hostKey:identity.publicKey}}
@@ -210,7 +210,7 @@ if(process.argv[2]!=='--isolated'){
   await check('revocation invalidates queued host bytes and all connections of that device immediately',async()=>{
    const h=await host(),a=await h.raw(),b=await h.raw(a.device),binding=await h.open(a),target={sessionId:binding.sessionId,generation:binding.generation};await value(a.invoke('agent:subscribe',[target]));await value(b.invoke('agent:list'));await value(b.invoke('agent:subscribe',[target]));await tick()
    const server=a.server(),gate=deferred(),before=server.channel.bytesSent;server.channel.sendQueue=gate.promise
-   h.backend.sessions[0].setCompaction({status:'idle'});h.host.revoke(R.keyFingerprint(a.device.publicKey));gate.resolve();await wait('both revoked',()=>a.peer.closed&&b.peer.closed);assert.equal(server.channel.bytesSent,before);assert.equal(h.remote.hasLiveUi(target),false);await h.stop()
+   h.backend.sessions[0].setCompaction({status:'idle'});const events=a.events.length;h.host.revoke(R.keyFingerprint(a.device.publicKey));gate.resolve();await wait('both revoked',()=>a.peer.closed&&b.peer.closed);assert.ok(server.channel.bytesSent-before<1024,'only the small authenticated revoke notice may be sent');assert.equal(a.events.length,events,'no queued business event can cross revocation');assert.ok(a.all.some(e=>e.name==='remote.revoked'));assert.equal(h.remote.hasLiveUi(target),false);await h.stop()
   })
   await check('one controller with FIFO promotion; same-device duplicates and reconnects never take control; revocation promotes the next',async()=>{
    const h=await host(),a=await h.raw(),b=await h.raw(),c=await h.raw(),open=[{agentBackendId:h.backend.agentBackendId,profileId:'test-profile',cwd:h.cwd}]
@@ -251,6 +251,20 @@ if(process.argv[2]!=='--isolated'){
    await client.disconnect(entry.id);assert.equal(fs.readFileSync(path.join(dir,'spi-remote-hosts.json'),'utf8'),pairBytes);await client.closeAll();await h.stop()
    const legacyDir=fs.mkdtempSync(path.join(os.homedir(),'legacy-')),key=R.generateKeyPair(),legacy=new R.RemoteHostService({dataDir:legacyDir,backend:new R.LoopbackBackend(),identity:()=>key,hostName:()=> 'v2',ownerGone(){},changed(){}},{version:2,attach:()=>({hello:()=>({}),invoke:()=>assert.fail('v2 data route must not run'),send:()=>assert.fail('v2 data route must not run'),emit(){},roleChanged(){},close(){}})});await legacy.setEnabled(true)
    try{await assert.rejects(client.pair(legacy.createPairingCode().code),/incompatible/);assert.equal(fs.readFileSync(path.join(dir,'spi-remote-hosts.json'),'utf8'),pairBytes)}finally{await legacy.stop()}
+  })
+  await check('production host: a silent controller is evicted by keepalive and the viewer is promoted; a hello-less connection is closed; live peers are untouched',async()=>{
+   const h=await host({keepalive:{intervalMs:40,timeoutMs:200},helloTimeoutMs:400})
+   const a=await h.raw(),b=await h.raw();assert.equal(a.hello.access,'control');assert.equal(b.hello.access,'read-only')
+   await delay(500) // 2.5x the silence limit: both answer pings natively and stay connected
+   assert.equal(h.host.peers.size,2);assert.equal(a.peer.closed,false);assert.equal(b.peer.closed,false)
+   // The controller's machine vanishes: it neither closes nor answers anything again.
+   a.peer.write=()=>Promise.resolve()
+   await wait('dead controller dropped, viewer promoted',()=>b.hello.access==='control'&&h.host.peers.size===1)
+   await a.channel.closed;assert.equal(b.peer.closed,false)
+   assert.equal((await value(b.invoke('agent:list',[]))).length,0)
+   // Authenticated but never says hello.
+   const idle=await h.raw(undefined,false);await idle.channel.closed;await wait('idle connection removed',()=>h.host.peers.size===1)
+   await h.stop()
   })
   completed=true;console.log(`RESULT PASS ${results.length} prepared v3 authorization/order/Noise-TCP checks; modelCalls=0; productionCutover=true`)
  }catch(error){console.error(error);process.exitCode=1}finally{

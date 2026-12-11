@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync, renameSync, rmSync } from 'fs'
-import { randomUUID } from 'crypto'
+import { existsSync, readFileSync } from 'fs'
+import { updateJsonObject } from './config/atomicJson'
 import type { BrowserWindow, Rectangle } from 'electron'
 
 export interface WindowState { bounds: Rectangle; maximized: boolean }
@@ -35,10 +35,8 @@ export function trackWindowState(win: BrowserWindow, file: string): void {
     if (!win.isMinimized()) maximized = win.isMaximized()
     const bounds = win.getNormalBounds()
     if (!validBounds(bounds)) return
-    const temp = file + '.' + randomUUID() + '.tmp'
-    try { writeFileSync(temp, JSON.stringify({ bounds, maximized }), { mode: 0o600 }); renameSync(temp, file) }
+    try { updateJsonObject(file, data => { Object.assign(data, { bounds, maximized }) }, { recoverCorrupt: true }) }
     catch (error) { console.error('[sPi] Could not save window placement:', (error as Error).message) }
-    finally { try { rmSync(temp, { force: true }) } catch {} }
   }
   const schedule = () => { clearTimeout(timer); timer = setTimeout(save, 300) }
   win.on('move', schedule); win.on('resize', schedule)

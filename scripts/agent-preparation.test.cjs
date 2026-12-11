@@ -214,9 +214,11 @@ function host() {
     store.saveLayout({kind:'remote',hostId:'0123-4567'},{sessions:[{agentBackendId:'fixture-memory',profileId:'test-profile',cwd:'/remote',reference:ref('urn:canonical')}]})
     store.togglePinned(ref('urn:alias')); const saved = fs.readFileSync(store.file), old = fs.readFileSync(legacy)
     for(const name of ['history','historyRename','historyDelete']) f.backend.capabilities.optional[name].level='supported'
-    let trash=0,locked=false;const events=[]
-    f.backend.catalog.mutate=async(reference,action)=>{assert.equal(locked,false);locked=true;try{return await action({reference,rename:async()=>{assertAgentOperation()},delete:async()=>{assertAgentOperation();trash++;fs.writeFileSync(store.file,'{ synthetic damage after trash')}})}finally{locked=false}}
+    let trash=0,locked=false,renamed;const events=[]
+    f.backend.catalog.mutate=async(reference,action)=>{assert.equal(locked,false);locked=true;try{return await action({reference,rename:async name=>{assertAgentOperation();renamed=name},delete:async()=>{assertAgentOperation();trash++;fs.writeFileSync(store.file,'{ synthetic damage after trash')}})}finally{locked=false}}
     const service = createAgentCatalogState({manager:f.manager,bootstrap,store,hostEpoch:42,id:()=> 'cleanup-'+ ++sequence,emit:(channel,value)=>events.push({channel,value})}), lease=agentCallerLease(()=>{})
+    await service.rename(ref('urn:alias'),'  Trimmed title  ',lease)
+    assert.equal(renamed,'Trimmed title');assert.equal(events.find(e=>e.value.kind==='renamed').value.displayName,'Trimmed title')
     const receipt = await service.delete(ref('urn:alias'),lease)
     assert.equal(trash,1); assert.equal(receipt.cleanup,'pending'); assert.ok(receipt.cleanupId)
     assert.equal(fs.readFileSync(store.file,'utf8'),'{ synthetic damage after trash')

@@ -12,7 +12,8 @@ export interface ByteStream {
 }
 
 export type TransportAddress = { kind: string; [key: string]: unknown }
-export type TransportStatus = 'connecting' | 'connected' | 'disconnected'
+/** 'failed': the listener itself broke (for example its server socket errored) and will not recover; the owner restarts it. */
+export type TransportStatus = 'connecting' | 'connected' | 'disconnected' | 'failed'
 
 export interface Listener {
   readonly address: TransportAddress
@@ -32,7 +33,8 @@ export function duplexStream(duplex: Duplex): ByteStream {
   const closed = new Promise<string>(resolve => { resolveClosed = resolve })
   let closeReason = 'closed by peer'
   duplex.once('close', () => resolveClosed(closeReason))
-  duplex.once('error', (error: Error) => { closeReason = 'error: ' + error.message })
+  // `on`, not `once`: a second error event on a stream must never become an uncaught exception.
+  duplex.on('error', (error: Error) => { closeReason = 'error: ' + error.message })
   return {
     closed,
     send: chunk => new Promise((resolve, reject) => {
@@ -84,9 +86,17 @@ export class LoopbackTransport implements Transport {
       server.listen({ host: '127.0.0.1', port: this.port, exclusive: true }, () => { server.off('error', reject); resolve() })
     })
     const port = (server.address() as net.AddressInfo).port
+    // After startup the one-shot listener above is gone; an unhandled 'error' event would crash the main process.
+    const watchers = new Set<(status: TransportStatus, detail?: string) => void>()
+    let failed = false
+    server.on('error', (error: Error) => {
+      if (failed) return
+      failed = true
+      for (const cb of [...watchers]) { try { cb('failed', error.message) } catch { /* A watcher cannot break the others. */ } }
+    })
     return {
       address: { kind: this.kind, port },
-      onStatus: () => () => {},
+      onStatus: cb => { watchers.add(cb); return () => { watchers.delete(cb) } },
       // server.close() alone waits for every accepted connection to end on its own.
       close: () => new Promise<void>(resolve => { server.close(() => resolve()); for (const socket of sockets) socket.destroy() })
     }

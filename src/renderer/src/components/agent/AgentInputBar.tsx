@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentImage } from '../../../../shared/agent/types'
 import { agentCommandCompletions } from '../../../../shared/agent/commands'
 import type { AgentSendMode, AgentStore, AgentTabState } from '../../agentStore'
@@ -9,8 +9,59 @@ import { AgentIconSelect, AgentTooltipControl, Icon } from './AgentIcons'
 
 interface Completion {
   type: 'file' | 'command'
+  prefix: string
+  start: number
   matches: Array<{ id: string; label: string; description?: string }>
   selected: number
+}
+
+export function detectCompletionTrigger(
+  value: string,
+  pos: number
+): { type: 'file' | 'command'; prefix: string; start: number } | null {
+  for (let i = pos - 1; i >= 0; i--) {
+    const ch = value[i]
+    if (ch === ' ' || ch === '\n') return null
+    if (ch === '@' || ch === '/') {
+      if (i === 0 || value[i - 1] === ' ' || value[i - 1] === '\n') {
+        return {
+          type: ch === '@' ? 'file' : 'command',
+          prefix: value.slice(i + 1, pos),
+          start: i,
+        }
+      }
+      return null
+    }
+  }
+  return null
+}
+
+/** A popup belongs to one exact trigger, not merely any token with the same trigger character. */
+export function isCompletionCurrent(
+  completion: Pick<Completion, 'type' | 'prefix' | 'start'>,
+  value: string,
+  pos: number
+): boolean {
+  const trigger = detectCompletionTrigger(value, pos)
+  return !!trigger && trigger.type === completion.type && trigger.start === completion.start && trigger.prefix === completion.prefix
+}
+
+type CompletionFiles = Awaited<ReturnType<AgentFsPort['listFiles']>>
+
+/** onChange and onSelect can request the same directory in one input event; share the read, not UI tickets. */
+export function createFileCompletionLoader(fs: Pick<AgentFsPort, 'listFiles'>): (cwd: string) => Promise<CompletionFiles> {
+  const cache = new Map<string, CompletionFiles>(), pending = new Map<string, Promise<CompletionFiles>>()
+  return cwd => {
+    const cached = cache.get(cwd)
+    if (cached) return Promise.resolve(cached)
+    const existing = pending.get(cwd)
+    if (existing) return existing
+    const request = Promise.resolve().then(() => fs.listFiles(cwd)).then(files => {
+      cache.set(cwd, files); return files
+    }).finally(() => { pending.delete(cwd) })
+    pending.set(cwd, request)
+    return request
+  }
 }
 
 export function AgentInputBar({
@@ -33,8 +84,9 @@ export function AgentInputBar({
   const t = useAgentT()
   const formatPath = useAgentPathFormatter()
   const taRef = useRef<HTMLTextAreaElement>(null)
-  const fileCache = useRef<Record<string, readonly { name: string; isDir: boolean }[]>>({})
+  const listCompletionFiles = useMemo(() => createFileCompletionLoader(fs), [fs])
   const [completion, setCompletion] = useState<Completion | null>(null)
+  const completionTicket = useRef(0)
 
   useAutoHeightTextarea(taRef, tab.ui.draft, tab.key)
 
@@ -61,43 +113,34 @@ export function AgentInputBar({
     safetyUnknown ||
     (transportStatus !== undefined && transportStatus !== 'healthy' && transportStatus !== 'connecting')
 
-  function detectTrigger(
-    value: string,
-    pos: number
-  ): { type: 'file' | 'command'; prefix: string; start: number } | null {
-    for (let i = pos - 1; i >= 0; i--) {
-      const ch = value[i]
-      if (ch === ' ' || ch === '\n') return null
-      if (ch === '@' || ch === '/') {
-        if (i === 0 || value[i - 1] === ' ' || value[i - 1] === '\n') {
-          return {
-            type: ch === '@' ? 'file' : 'command',
-            prefix: value.slice(i + 1, pos),
-            start: i,
-          }
-        }
-        return null
-      }
-    }
-    return null
+  const detectTrigger = detectCompletionTrigger
+
+  /** Drop the popup and invalidate any in-flight async completion so it cannot reappear. */
+  function clearCompletion(): void {
+    completionTicket.current++
+    setCompletion(null)
   }
 
+  // A completion belongs to one tab and one cursor position; never carry it across tabs.
+  useEffect(() => {
+    completionTicket.current++
+    setCompletion(null)
+    return () => { completionTicket.current++ }
+  }, [tab.key, tab.cwd])
+
   async function updateCompletion(value: string, pos: number): Promise<void> {
+    const ticket = ++completionTicket.current
     const trig = detectTrigger(value, pos)
     if (!trig) {
       setCompletion(null)
       return
     }
     if (trig.type === 'file') {
-      let files = fileCache.current[tab.cwd]
-      if (!files) {
-        try {
-          files = fileCache.current[tab.cwd] = await fs.listFiles(tab.cwd)
-        } catch {
-          // Not cached: a transient host failure must not hide this cwd's files for the session.
-          files = []
-        }
-      }
+      setCompletion(null)
+      // Failed reads are not cached, so a transient host failure can be retried on the next input.
+      const files = await listCompletionFiles(tab.cwd).catch(() => [])
+      // The user kept typing / moved the cursor / sent / switched tab while the listing was pending.
+      if (ticket !== completionTicket.current || !taRef.current || taRef.current.value !== value || taRef.current.selectionStart !== pos) return
       const matches = files
         .filter(f => f.name.toLowerCase().startsWith(trig.prefix.toLowerCase()))
         .map(f => {
@@ -105,12 +148,12 @@ export function AgentInputBar({
           return { id: name, label: name }
         })
         .slice(0, 50)
-      setCompletion({ type: 'file', matches, selected: 0 })
+      setCompletion({ ...trig, matches, selected: 0 })
       return
     }
 
     const matches = agentCommandCompletions(tab.ui.commands, trig.prefix, compactSupported ? t('压缩上下文') : undefined)
-    setCompletion({ type: 'command', matches, selected: 0 })
+    setCompletion({ ...trig, matches, selected: 0 })
   }
 
   function applyCompletion(selected = completion?.selected ?? -1): void {
@@ -120,11 +163,14 @@ export function AgentInputBar({
     const pos = ta.selectionStart
     const trig = detectTrigger(value, pos)
     const match = completion.matches[selected]
-    if (!trig || !match) return
+    if (!trig || !isCompletionCurrent(completion, value, pos) || !match) {
+      clearCompletion() // Stale popup: remove it rather than leaving a dead, Enter-swallowing list.
+      return
+    }
     const insert = trig.type === 'command' ? match.label : match.id
     const newValue = value.slice(0, trig.start) + insert + ' ' + value.slice(pos)
     store.setDraft(tab.key, newValue)
-    setCompletion(null)
+    clearCompletion()
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
         const p = trig.start + insert.length + 1
@@ -137,7 +183,10 @@ export function AgentInputBar({
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>): void {
     // Keys confirming or navigating an IME candidate (e.g. pinyin after @) belong to the IME.
     if ((e.nativeEvent as KeyboardEvent & { isComposing?: boolean }).isComposing || e.keyCode === 229) return
-    if (completion && completion.matches.length > 0) {
+    if (completion && !isCompletionCurrent(completion, e.currentTarget.value, e.currentTarget.selectionStart)) {
+      // Stale (cursor moved off the trigger, e.g. after an async listing): Enter must send, not no-op.
+      clearCompletion()
+    } else if (completion && completion.matches.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
         setCompletion(c => c && { ...c, selected: (c.selected + 1) % c.matches.length })
@@ -156,7 +205,7 @@ export function AgentInputBar({
         return
       }
       if (e.key === 'Escape') {
-        setCompletion(null)
+        clearCompletion()
         return
       }
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -202,8 +251,8 @@ export function AgentInputBar({
   async function send(): Promise<void> {
     if (blocked) return
     try {
+      clearCompletion()
       await store.submitDraft(tab.key, t('(图片)'))
-      setCompletion(null)
     } catch {
       // Localized error state is already set on tab.ui.operationError.
     }
@@ -323,7 +372,7 @@ export function AgentInputBar({
               store.setDraft(tab.key, e.target.value)
               void updateCompletion(e.target.value, e.target.selectionStart)
             }}
-            onClick={e => void updateCompletion(e.currentTarget.value, e.currentTarget.selectionStart)}
+            onSelect={e => void updateCompletion(e.currentTarget.value, e.currentTarget.selectionStart)}
             onKeyDown={onKeyDown}
             onPaste={e => void onPaste(e)}
           />

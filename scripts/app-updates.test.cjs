@@ -102,6 +102,41 @@ function installed() {
     assert.equal(updateBinDirectory(root, tmp), path.dirname(owned)); fs.writeFileSync(owned, 'user modified')
     assert.equal(updateBinDirectory(root, tmp), normal); assert.equal(fs.readFileSync(owned,'utf8'), 'user modified')
   })
+  await test('Windows updates retain LOCALAPPDATA roots and owned spi.cmd directories', async () => {
+    const data = path.join(tmp, 'windows-local'), managed = path.join(data, 'sPi')
+    assert.equal(updateRoot(path.join(tmp, 'manual.exe'), 'win32', tmp, data), managed)
+    const previous = process.env.LOCALAPPDATA; process.env.LOCALAPPDATA = data
+    try { assert.equal(updateRoot(path.join(tmp, 'manual.exe'), 'win32', tmp), managed) }
+    finally { if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous }
+    const owned = path.join(tmp, 'windows-custom/bin/spi.cmd')
+    fs.mkdirSync(path.dirname(owned), { recursive: true }); fs.mkdirSync(managed, { recursive: true })
+    fs.writeFileSync(owned, 'owned Windows shim')
+    const sha256 = require('node:crypto').createHash('sha256').update(fs.readFileSync(owned)).digest('hex')
+    fs.writeFileSync(path.join(managed, 'install-state.json'), JSON.stringify({ owner: 'sPi-installer-v1', shims: [{ path: owned, sha256 }] }))
+    assert.equal(updateBinDirectory(managed, tmp, 'win32'), path.dirname(owned))
+    let args
+    const updates = new AppUpdates({ version: '0.3.2', target: 'win32-x64', root: managed, home: tmp,
+      run: async value => { args = value; if (value[0] === 'check-update') return { ...result, target: 'win32-x64', file: 'spi-0.3.3-win32-x64.zip' }; throw Error('stop before install') }, changed() {} })
+    assert.equal(updates.snapshot().commandPath, owned)
+    await updates.check(); await updates.install()
+    assert.equal(args[args.indexOf('--bin-dir') + 1], path.dirname(owned))
+    fs.unlinkSync(owned); assert.equal(updateBinDirectory(managed, tmp, 'win32'), path.dirname(owned), 'missing owned commands are repaired in place')
+    fs.writeFileSync(owned, 'user modification')
+    assert.notEqual(updateBinDirectory(managed, tmp, 'win32'), path.dirname(owned), 'modified user commands must not be overwritten')
+    const collisionHome = path.join(tmp, 'windows-collision'), normal = path.join(collisionHome, '.local/bin')
+    fs.mkdirSync(normal, { recursive: true }); fs.writeFileSync(path.join(normal, 'spi.cmd'), 'unrelated')
+    assert.equal(updateBinDirectory(managed, collisionHome, 'win32'), path.join(managed, 'bin'))
+  })
+  await test('installer JSON and progress preserve UTF-8 characters split between chunks', async () => {
+    const helper = path.join(tmp, 'unicode-helper.cjs'), expected = { entryPath: 'C:/用户/应用/😀/spi.exe' }
+    fs.writeFileSync(helper, `const output = Buffer.from(${JSON.stringify(JSON.stringify(expected) + '\n')});
+      const progress = Buffer.from('[sPi] 安装到 用户/😀\\n'); let i = 0;
+      const timer = setInterval(() => { if (i < output.length) process.stdout.write(output.subarray(i,i+1));
+        if (i < progress.length) process.stderr.write(progress.subarray(i,i+1));
+        if (++i >= Math.max(output.length, progress.length)) clearInterval(timer); }, 5)`)
+    const lines = [], actual = await installerRunner(process.execPath, helper)([], line => lines.push(line))
+    assert.deepEqual(actual, expected); assert.deepEqual(lines, ['安装到 用户/😀'])
+  })
   // Lazy remote settings UI is exercised by the standard remote and settings smoke suites.
   await test('private runtime runner has bounded JSON output, no shell/npm, and strips release overrides', async () => {
     const helper = path.join(tmp, 'helper.cjs')

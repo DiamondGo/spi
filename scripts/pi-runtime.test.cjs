@@ -101,6 +101,26 @@ async function check(name, fn) { await fn(); checks++; console.log('PASS', name)
     child.stdout.emit('data', Buffer.concat([piece, Buffer.from('tail of the dropped frame\n{"type":"agent_start"}\n')]))
     assert.deepEqual(events, [{ type: 'agent_start' }])
   })
+  await check('a large frame split over many chunks is scanned incrementally instead of being rescanned per chunk', async () => {
+    const { child, events } = fixture(), bytes = Buffer.from(JSON.stringify({ type: 'big_frame', pad: 'x'.repeat(2 * 1024 * 1024) }) + '\n')
+    const indexOf = String.prototype.indexOf; let scanned = 0, largestSearch = 0
+    String.prototype.indexOf = function (search, from) { if (search === '\n') { scanned += this.length - (from || 0); largestSearch = Math.max(largestSearch, this.length) }; return indexOf.call(this, search, from) }
+    try { for (let offset = 0; offset < bytes.length; offset += 1024) child.stdout.emit('data', bytes.subarray(offset, offset + 1024)) }
+    finally { String.prototype.indexOf = indexOf }
+    assert.deepEqual(events.map(event => event.type), ['big_frame'])
+    // The old per-chunk rescan examined ~n²/2 characters (gigabytes here); linear scanning stays near n.
+    assert.ok(scanned < bytes.length * 3, 'scanned ' + scanned + ' chars for a ' + bytes.length + ' byte frame')
+    assert.ok(largestSearch <= 1024, 'search only the current chunk: searching a concatenated rope still flattens it quadratically')
+    const large = fixture(), frame = Buffer.from(JSON.stringify({ type: 'large_metric', text: 'x'.repeat(32 * 1024 * 1024) }) + '\n'), start = performance.now()
+    for (let i = 0; i < frame.length; i += 65536) large.child.stdout.emit('data', frame.subarray(i, i + 65536))
+    assert.equal(large.events[0].text.length, 32 * 1024 * 1024)
+    console.log('METRIC pi-rpc-32MiB-ms', Math.round(performance.now() - start))
+  })
+  await check('a runtime without a PID (spawn failure/test double) is still SIGKILLed synchronously by terminate()', async () => {
+    const { runtime, child } = fixture(); assert.equal(child.pid, undefined)
+    const termination = runtime.terminate(); assert.deepEqual(child.kills, ['SIGKILL'])
+    child.emit('exit', null, 'SIGKILL'); child.stdout.emit('end'); await termination
+  })
   await check('out-of-order responses correlate by ID and command; late/parse responses never become events', async () => {
     const f = fixture(), a = f.runtime.sendCommand('get_state'), b = f.runtime.sendCommand('get_messages')
     const [first, second] = f.child.writes

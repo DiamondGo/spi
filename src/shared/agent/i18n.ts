@@ -2,6 +2,8 @@
 export const agentEnglish: Record<string, string> = {
   'Cursor CLI 无法读取续聊前的历史；只显示本次打开后产生的输出。': 'Cursor CLI cannot read earlier chat history for display; only output from this open session is shown.',
   '已请求停止 Cursor CLI；尚未确认外部工具已经结束。': 'Cursor CLI stop requested; external tool completion is not confirmed.',
+  'Cursor CLI 启动器已被替换或移除，无法重新定位；请确认 Cursor CLI 已安装后重试。': 'The Cursor CLI launcher was replaced or removed and could not be located again. Check that Cursor CLI is installed, then retry.',
+  'Cursor CLI 单轮输出超过资源上限，已停止本轮；尚未确认外部工具已经结束。可以重试或继续下一轮。': 'Cursor CLI exceeded the per-turn output limit and this turn was stopped; external tool completion is not confirmed. You can retry or continue with another turn.',
   '正在检查本地状态…': 'Checking local state…',
   '需要确认旧配置导入': 'Legacy configuration import requires confirmation',
   '以下旧配置不可用或格式无效；只有勾选明确跳过的来源后才会继续初始化，未勾选的异常来源不会被静默丢弃。':

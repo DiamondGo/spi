@@ -88,6 +88,7 @@ export function createAgentCatalogState(deps: AgentCatalogStateDependencies): Ag
     },
     async rename(reference, name, lease) {
       if (!name.trim() || name.length > 1000 || name.includes('\0')) throw new AgentOperationError('invalid-request')
+      name = name.trim() // Same normalization as the live manager rename, including the published display name.
       await mutate(reference, 'historyRename', lease, async port => {
         const affectedReferences = await aliases(port.reference, reference)
         available(); lease.assertCurrent(); await port.rename(name)

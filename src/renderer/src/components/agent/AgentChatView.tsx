@@ -455,9 +455,13 @@ function AgentMessageContent({
               key={block.id}
               className="thinking-block"
               open={!isCollapsed}
-              onToggle={e =>
-                store.setThinkingCollapsed(tabKey, block.id, !e.currentTarget.open)
-              }
+              onToggle={e => {
+                // `toggle` also fires for the open state React itself applied (mount, and the
+                // auto-collapse when thinking completes). Only a user change is recorded; recording
+                // the echo would pin the block as "explicitly open" and disable the auto-collapse.
+                const collapsed = thinkingToggleCollapsed(isCollapsed, e.currentTarget.open)
+                if (collapsed !== null) store.setThinkingCollapsed(tabKey, block.id, collapsed)
+              }}
             >
               <summary>💭 {t(block.complete ? '思考内容' : '思考中…')}</summary>
               <pre className="thinking-text">{block.text}</pre>
@@ -732,13 +736,7 @@ export function AgentInteractionCard({
   // Track expiry ONLY if backend supplied a deadline (never invent a timeout).
   useEffect(() => {
     if (interaction.deadline === undefined || interaction.status !== 'pending') return
-    const remaining = interaction.deadline - Date.now()
-    if (remaining <= 0) {
-      setNow(Date.now())
-      return
-    }
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(remaining + 25, 60_000))
-    return () => clearTimeout(timer)
+    return watchDeadline(interaction.deadline, () => setNow(Date.now()))
   }, [interaction.deadline, interaction.status])
 
   const expired =
@@ -1329,9 +1327,56 @@ function CopyBtn({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-function copyHandler(text: string): React.ClipboardEventHandler<HTMLDivElement> {
+/** The collapsed state to remember for a `toggle` event, or null if it only echoes what is rendered. */
+export function thinkingToggleCollapsed(renderedCollapsed: boolean, domOpen: boolean): boolean | null {
+  return domOpen === renderedCollapsed ? !domOpen : null
+}
+
+/**
+ * Calls `onTick` when the deadline arrives. Waits in chunks of at most a minute (setTimeout's
+ * range is limited and the clock may jump) and keeps re-arming until the deadline has passed, so a
+ * deadline further than one chunk away is still observed. Returns a cancel function.
+ */
+export function watchDeadline(
+  deadline: number,
+  onTick: () => void,
+  clock: {
+    now(): number
+    setTimeout(handler: () => void, ms: number): unknown
+    clearTimeout(handle: unknown): void
+  } = { now: () => Date.now(), setTimeout: (h, ms) => setTimeout(h, ms), clearTimeout: h => clearTimeout(h as ReturnType<typeof setTimeout>) }
+): () => void {
+  let timer: unknown
+  let cancelled = false
+  const arm = (): void => {
+    const remaining = deadline - clock.now()
+    if (remaining <= 0) {
+      onTick()
+      return
+    }
+    timer = clock.setTimeout(() => {
+      if (cancelled) return
+      onTick()
+      if (clock.now() < deadline) arm()
+    }, Math.min(remaining + 25, 60_000))
+  }
+  arm()
+  return () => {
+    cancelled = true
+    if (timer !== undefined) clock.clearTimeout(timer)
+  }
+}
+
+/**
+ * Copy of a message block. A user selection wins (same text the right-click menu copies); the
+ * block's source text is only the fallback when nothing is selected.
+ */
+export function copyHandler(
+  text: string,
+  readSelection: () => string = () => (typeof document !== 'undefined' ? document.getSelection()?.toString() ?? '' : '')
+): React.ClipboardEventHandler<HTMLDivElement> {
   return e => {
-    e.clipboardData.setData('text/plain', text)
+    e.clipboardData.setData('text/plain', readSelection() || text)
     e.preventDefault()
   }
 }

@@ -22,6 +22,7 @@ export function entryFromShim(file: string, text: string): string | null {
 }
 
 const verifiedNodes = new Map<string, string>()
+const rejectedNodes = new Map<string, string>()
 function probeEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean = { ...env }
   // Probes/login startup must not receive the private RPC bridge token or run preload hooks.
@@ -34,18 +35,44 @@ function compatibleNode(file: string, env: NodeJS.ProcessEnv): boolean {
     const info = statSync(file), stamp = info.mtimeMs + ':' + info.size
     if (!info.isFile()) return false
     if (verifiedNodes.get(file) === stamp) return true
+    if (rejectedNodes.get(file) === stamp) return false
     const text = execFileSync(file, ['--version'], { env: probeEnvironment(env), timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4096 }).toString()
     const match = text.match(/^v(\d+)\.(\d+)\.\d+\s*$/)
-    if (!match || !(+match[1] > 22 || (+match[1] === 22 && +match[2] >= 19))) return false
+    if (!match || !(+match[1] > 22 || (+match[1] === 22 && +match[2] >= 19))) {
+      // A definite answer for this exact binary. Timeouts/launch errors throw above and are never cached.
+      if (rejectedNodes.size >= 32) rejectedNodes.clear()
+      rejectedNodes.set(file, stamp)
+      return false
+    }
     if (verifiedNodes.size >= 32) verifiedNodes.clear()
     verifiedNodes.set(file, stamp)
     return true
   } catch { return false }
 }
 
+/** Whole-lookup memo. A missing Node used to re-run every candidate and the synchronous login-shell
+ * probe (up to 3 s each) on every launch/health/detect call. Failures are remembered briefly so an
+ * install is noticed soon; a found Node is re-validated by the cheap stat stamp before reuse. */
+const NODE_LOOKUP_FAILURE_TTL_MS = 30_000
+const nodeLookups = new Map<string, { node: string | null; at: number }>()
+function lookupKey(file: string, env: NodeJS.ProcessEnv): string {
+  return JSON.stringify([process.platform, dirname(file), env.PATH, env.Path, env.HOME, env.USERPROFILE, env.LOCALAPPDATA, env.XDG_DATA_HOME, env.SHELL])
+}
+
 /** Resolve Node for the child only. Finding a Pi path in a login shell is not enough:
  * desktop launchers and already-running GUIs can have a different/stale PATH. */
 export function nodeForPi(file: string, env: NodeJS.ProcessEnv): string | null {
+  const key = lookupKey(file, env), cached = nodeLookups.get(key)
+  if (cached) {
+    if (cached.node ? compatibleNode(cached.node, env) : Date.now() - cached.at < NODE_LOOKUP_FAILURE_TTL_MS) return cached.node
+    nodeLookups.delete(key)
+  }
+  const node = findNodeForPi(file, env)
+  if (nodeLookups.size >= 32) nodeLookups.clear()
+  nodeLookups.set(key, { node, at: Date.now() })
+  return node
+}
+function findNodeForPi(file: string, env: NodeJS.ProcessEnv): string | null {
   const home = env.HOME || env.USERPROFILE || os.homedir()
   const win = process.platform === 'win32', name = win ? 'node.exe' : 'node'
   const candidates = [

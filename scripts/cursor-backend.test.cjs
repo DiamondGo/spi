@@ -18,12 +18,45 @@ async function until(read, description, timeout = 8000) {
 }
 async function check(name, action) { await action(); passed++; console.log('PASS', name) }
 function journal(h) { const f = path.join(h.cwd, 'cursor-fixture-invocations.jsonl'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [] }
-async function setup() {
+// Extra synthetic producers for stop/limit regressions. Every other prompt is delegated to the shared fixture.
+const wrapperSource = fixture => `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path'), { randomUUID } = require('node:crypto')
+const args = process.argv.slice(2), at = args.indexOf('--'), prompt = at >= 0 ? args.slice(at + 1).join(' ') : ''
+const special = ['FIXTURE_PARTIAL_HANG', 'FIXTURE_PARTIAL_EXIT', 'FIXTURE_PRE_INIT_HANG', 'FIXTURE_TOOL_FLOOD', 'FIXTURE_STREAM_FLOOD']
+if (!special.includes(prompt)) { require(${JSON.stringify(fixture)}); return }
+fs.appendFileSync(path.join(process.cwd(), 'cursor-fixture-invocations.jsonl'), JSON.stringify({ args, prompt, cwd: process.cwd() }) + '\\n')
+const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : undefined, id = resume || randomUUID()
+const emit = e => process.stdout.write(JSON.stringify({ session_id: id, ...e }) + '\\n')
+process.on('SIGINT', () => process.exit(130)); process.on('SIGTERM', () => process.exit(143))
+const init = () => emit({ type: 'system', subtype: 'init', cwd: process.cwd(), model: 'Fixture Model', permissionMode: 'default' })
+;(async () => {
+  if (prompt === 'FIXTURE_PRE_INIT_HANG') { process.stdout.write(JSON.stringify({ type: 'connection', subtype: 'connecting' }) + '\\n'); setInterval(() => {}, 100); return }
+  init()
+  if (prompt === 'FIXTURE_PARTIAL_HANG' || prompt === 'FIXTURE_PARTIAL_EXIT') {
+    process.stdout.write('{"type":"assistant","message":{"content":[{"type":"te')
+    if (prompt === 'FIXTURE_PARTIAL_EXIT') return
+    setInterval(() => {}, 100); return
+  }
+  if (prompt === 'FIXTURE_TOOL_FLOOD') {
+    for (let i = 0; i < 1100; i++) emit({ type: 'tool_call', subtype: 'started', call_id: 'flood-' + i, tool_call: { shellToolCall: { args: { command: 'true' } } } })
+    setInterval(() => {}, 100); return
+  }
+  const pad = 'x'.repeat(512 * 1024), line = JSON.stringify({ type: 'connection', pad }) + '\\n'
+  for (;;) await new Promise(resolve => process.stdout.write(line, resolve))
+})()
+`
+async function setup(options = {}) {
   const cwd = path.join(temp, 'workspace-' + ++count), bin = path.join(cwd, 'bin'); fs.mkdirSync(bin, { recursive: true })
-  const launcherPath = path.join(bin, 'cursor-agent'); fs.copyFileSync(path.join(root, 'scripts/fixtures/cursor-cli-fixture.cjs'), launcherPath); fs.chmodSync(launcherPath, 0o755)
-  const launcher = await findCursorLauncher([bin]), manager = new AgentManager(); managers.push(manager)
+  const launcherPath = path.join(bin, 'cursor-agent'), fixture = path.join(root, 'scripts/fixtures/cursor-cli-fixture.cjs')
+  if (options.extra) fs.writeFileSync(launcherPath, wrapperSource(fixture)); else fs.copyFileSync(fixture, launcherPath)
+  fs.chmodSync(launcherPath, 0o755)
+  // Exercise the exact cap paths with bounded fixtures; publishing 1024 full tool snapshots obscures the guard with O(n²) test work.
+  const mocks = options.scaledLimits ? { './limits': { ...load('src/main/agents/backends/cursor/limits.ts'), CURSOR_TOOL_CALL_LIMIT: 4, CURSOR_STREAM_LIMIT: 256 * 1024 } } : undefined
+  const Manager = mocks ? load('src/main/agents/agentManager.ts', mocks).AgentManager : AgentManager
+  const Backend = mocks ? load('src/main/agents/backends/cursor/cursorAgentBackend.ts', mocks).CursorAgentBackend : CursorAgentBackend
+  const launcher = await findCursorLauncher([bin]), manager = new Manager(); managers.push(manager)
   let live = true
-  const backend = new CursorAgentBackend({ manager, hasUi: () => live, resolveLauncher: async () => launcher })
+  const backend = new Backend({ manager, hasUi: () => live, resolveLauncher: options.rediscover ? () => findCursorLauncher([bin]) : async () => launcher })
   const identity = { agentBackendId: 'cursor', profileId: 'default', sessionId: 'cursor-session-' + count }
   await manager.openSession({ identity, cwd })
   const target = manager.listSessionBindings()[0], events = []
@@ -260,6 +293,80 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(s.queue.paused, true); assert.equal(journal(h).length, 1)
       assert.ok(!JSON.stringify([s, h.events]).includes('PRIVATE_'))
       await assert.rejects(send(h, 'no implicit recovery'), code('unavailable'))
+    })
+    await check('Stop mid-frame is a clean cancellation: the truncated tail is discarded and the next turn resumes the same chat', async () => {
+      const h = await setup({ extra: true }); consent(h)
+      await send(h, 'FIXTURE_PARTIAL_HANG'); await until(() => journal(h).length === 1 && h.session.nativeId, 'init received before the cut frame')
+      await sleep(80)
+      await h.session.cancel(); const s = await settle(h), nativeId = s.identity.reference.locator
+      assert.equal(s.state.task.outcome, 'cancelled'); assert.equal(s.state.ready, true); assert.equal(s.state.transport.status, 'healthy')
+      await send(h, 'turn after stop'); await until(() => journal(h).length === 2 && !h.session.busy, 'next turn after Stop')
+      const call = journal(h)[1]; assert.equal(call.args[call.args.indexOf('--resume') + 1], nativeId)
+      const next = await snapshot(h); assert.equal(next.state.task.outcome, 'completed'); assert.equal(next.state.transport.status, 'healthy')
+    })
+    await check('Stop before system/init (no native chat yet) does not permanently disable the session', async () => {
+      const h = await setup({ extra: true }); consent(h)
+      await send(h, 'FIXTURE_PRE_INIT_HANG'); await until(() => journal(h).length === 1, 'run started')
+      await sleep(80); await h.session.cancel()
+      const s = await settle(h); assert.equal(s.state.task.outcome, 'cancelled'); assert.equal(s.state.ready, true); assert.equal(s.state.transport.status, 'healthy')
+      await send(h, 'fresh chat after early stop'); await until(() => journal(h).length === 2 && !h.session.busy, 'next turn after early Stop')
+      assert.equal(journal(h)[1].args.includes('--resume'), false)
+      assert.equal((await snapshot(h)).state.task.outcome, 'completed')
+    })
+    await check('a truncated frame WITHOUT an owned stop is still corrupt traffic and fails closed', async () => {
+      const h = await setup({ extra: true }); consent(h); await send(h, 'FIXTURE_PARTIAL_EXIT'); const s = await settle(h)
+      assert.equal(s.state.task.outcome, 'failed'); assert.equal(s.state.ready, false); assert.equal(s.state.transport.status, 'exited')
+      await assert.rejects(send(h, 'no implicit recovery'), code('unavailable'))
+    })
+    await check('production resource guards retain the 64 MiB / 1024 tool-call limits', () => {
+      const { CURSOR_TOOL_CALL_LIMIT, CURSOR_STREAM_LIMIT, CursorLimitError } = load('src/main/agents/backends/cursor/limits.ts')
+      assert.equal(CURSOR_TOOL_CALL_LIMIT, 1024); assert.equal(CURSOR_STREAM_LIMIT, 64 * 1024 * 1024)
+      const projection = new CursorProjection('tool-boundary', () => {}, () => {})
+      projection.begin('boundary')
+      for (let i = 0; i <= CURSOR_TOOL_CALL_LIMIT; i++) {
+        const event = { type: 'tool_call', subtype: 'started', call_id: 'tool-' + i, tool_call: { shellToolCall: { args: { command: 'true' } } } }
+        if (i < CURSOR_TOOL_CALL_LIMIT) projection.receive(event)
+        else assert.throws(() => projection.receive(event), error => error instanceof CursorLimitError && error.limit === 'tool-count-limit')
+      }
+    })
+    for (const [mode, label] of [['FIXTURE_TOOL_FLOOD', 'tool count'], ['FIXTURE_STREAM_FLOOD', 'stream bytes']]) await check('exceeding the per-turn resource cap (' + label + ', scaled fixture) stops that turn only; the session stays retryable', async () => {
+      const h = await setup({ extra: true, scaledLimits: true }); consent(h)
+      await send(h, mode); const s = await settle(h)
+      assert.equal(s.state.task.outcome, 'failed'); assert.equal(s.state.ready, true); assert.equal(s.state.transport.status, 'healthy')
+      assert.equal(s.queue.paused, true); assert.ok(h.events.some(e => e.change.type === 'notification' && e.change.notification.code === 'cursor-turn-limit'))
+      assert.ok(!JSON.stringify([s, h.events]).includes('PRIVATE_'))
+      await send(h, 'retry after limit'); await until(() => journal(h).length === 2 && !h.session.busy, 'retry after limit')
+      const call = journal(h)[1]; assert.equal(call.args[call.args.indexOf('--resume') + 1], s.identity.reference.locator)
+      assert.equal((await snapshot(h)).state.task.outcome, 'completed')
+    })
+    await check('a launcher replaced after the tab opened (CLI self-update) is re-selected before sending', async () => {
+      const h = await setup({ rediscover: true }); consent(h)
+      fs.appendFileSync(h.launcher.path, '\n// self-updated\n')
+      assert.throws(() => validateCursorLauncher(h.launcher), code('unavailable'))
+      await send(h, 'after self-update'); const s = await settle(h)
+      assert.equal(s.state.task.outcome, 'completed'); assert.equal(s.state.transport.status, 'healthy'); assert.equal(journal(h).length, 1)
+    })
+    await check('model discovery refreshes a self-updated launcher before any chat message is sent', async () => {
+      const h = await setup({ rediscover: true })
+      fs.appendFileSync(h.launcher.path, '\n// self-updated before model picker\n')
+      assert.throws(() => validateCursorLauncher(h.launcher), code('unavailable'))
+      const models = await h.session.operations.models.list()
+      assert.ok(models.length > 0); assert.equal(journal(h).length, 0, 'a model read never starts a chat')
+      assert.equal((await snapshot(h)).state.transport.status, 'healthy')
+    })
+    await check('a launcher that cannot be re-selected is reported as an unresponsive transport, then recovers when it returns', async () => {
+      const h = await setup({ rediscover: true }); consent(h)
+      const moved = h.launcher.path + '.moved'; fs.renameSync(h.launcher.path, moved)
+      await assert.rejects(send(h, 'launcher is gone'), code('unavailable'))
+      const failed = await snapshot(h); assert.equal(failed.state.transport.status, 'unresponsive')
+      assert.ok(h.events.some(e => e.change.type === 'notification' && e.change.notification.code === 'cursor-launcher-unavailable')); assert.equal(journal(h).length, 0)
+      fs.renameSync(moved, h.launcher.path)
+      const previous = process.env.PATH // Negative discovery is cached per search environment for a few seconds.
+      try {
+        process.env.PATH = previous + path.delimiter + path.join(temp, 'cursor-retry-search')
+        await send(h, 'launcher is back'); const s = await settle(h)
+        assert.equal(s.state.task.outcome, 'completed'); assert.equal(s.state.transport.status, 'healthy')
+      } finally { if (previous === undefined) delete process.env.PATH; else process.env.PATH = previous }
     })
     await check('missing result is a failure; classified provider/auth errors never echo their native body', async () => {
       for (const mode of ['FIXTURE_MISSING_RESULT', 'FIXTURE_PROVIDER_ERROR', 'FIXTURE_AUTH_ERROR']) {

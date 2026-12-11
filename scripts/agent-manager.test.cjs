@@ -14,7 +14,7 @@ try {
   console.log('PASS generic manager/guard/automation import/create has no Pi, process, Electron, filesystem, timers or network dependency')
   const host = path.join(root, '.spi-test', 'agent-host'); fs.mkdirSync(host, { recursive: true })
   directory = fs.mkdtempSync(path.join(host, 'manager-'))
-  for (const fixture of ['agent-manager', 'agent-safety', 'agent-operation-policies', 'agent-message-queue', 'agent-capabilities', 'agent-interactions', 'agent-lifecycle', 'agent-compaction']) {
+  for (const fixture of ['agent-manager', 'agent-safety', 'agent-operation-policies', 'agent-message-queue', 'agent-capabilities', 'agent-interactions', 'agent-lifecycle', 'agent-compaction', 'agent-orchestration-regressions']) {
     const outfile = path.join(directory, fixture + '.cjs')
     esbuild.buildSync({ absWorkingDir: root, entryPoints: ['scripts/fixtures/' + fixture + '.test.ts'], outfile, bundle: true, platform: 'node', format: 'cjs', target: 'node22' })
     const run = spawnSync(process.execPath, [outfile], { cwd: root, stdio: 'inherit', timeout: 20_000 })

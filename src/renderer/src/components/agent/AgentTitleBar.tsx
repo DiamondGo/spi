@@ -74,7 +74,9 @@ export function AgentTitleBar({
 }): React.JSX.Element {
   const t = useAgentT()
   const formatPath = useAgentPathFormatter()
-  const [yoloBusy, setYoloBusy] = useState(false)
+  // Busy is scoped to the tab it started on; switching tabs must not show it on another tab.
+  const [yoloBusyKeys, setYoloBusyKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const yoloBusy = activeTab !== null && yoloBusyKeys.has(activeTab.key)
   const isMac = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')
 
   const snapshot = activeTab?.snapshot ?? null
@@ -132,11 +134,12 @@ export function AgentTitleBar({
 
   async function toggleYolo(enabled: boolean): Promise<void> {
     if (!activeTab) return
-    setYoloBusy(true)
+    const key = activeTab.key
+    setYoloBusyKeys(current => new Set(current).add(key))
     try {
-      await store.setAutomation(activeTab.key, enabled)
+      await store.setAutomation(key, enabled)
     } finally {
-      setYoloBusy(false)
+      setYoloBusyKeys(current => { const next = new Set(current); next.delete(key); return next })
     }
   }
 
@@ -251,7 +254,7 @@ export function AgentTitleBar({
             />
           ))}
 
-          <AgentContextUsageControl tab={activeTab} store={store} readOnly={readOnly} />
+          <AgentContextUsageControl key={activeTab.key} tab={activeTab} store={store} readOnly={readOnly} />
 
           <span
             className={`tb-field tb-status${waitingApproval || waitingFeedback ? ' waiting' : isRunning ? ' running' : ''}`}

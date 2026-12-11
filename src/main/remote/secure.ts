@@ -15,6 +15,7 @@ const MAX_APP_MESSAGE = 32 * 1024 * 1024
 const EMPTY = new Uint8Array(0)
 
 class FrameReader {
+  bytesRead = 0
   private buffer = new Uint8Array(0)
   private readonly source: AsyncIterator<Uint8Array>
   constructor(stream: ByteStream) { this.source = stream.recv()[Symbol.asyncIterator]() }
@@ -30,6 +31,7 @@ class FrameReader {
       }
       const { value, done } = await this.source.next()
       if (done) return null
+      this.bytesRead += value.length
       const merged = new Uint8Array(this.buffer.length + value.length)
       merged.set(this.buffer); merged.set(value, this.buffer.length)
       this.buffer = merged
@@ -66,6 +68,10 @@ export class SecureChannel {
   /** Bytes put on / taken off the wire, including framing and AEAD overhead. */
   bytesSent = 0
   bytesReceived = 0
+  /** Completed business frames only. Sending our own unanswered pings cannot keep a dead peer alive. */
+  bytesSentProgress = 0
+  /** Includes partial wire frames, so slow but progressing large messages prove transport liveness. */
+  get bytesReceivedProgress(): number { return this.reader.bytesRead }
   /** Application bytes accepted by send() but not yet written; lets owners shed slow peers. */
   queuedBytes = 0
   private readonly stream: ByteStream
@@ -74,6 +80,9 @@ export class SecureChannel {
   private readonly recvCipher: CipherState
   private sendQueue: Promise<void> = Promise.resolve()
   private closing = false
+  private sending = false
+  /** Revocation must cut a started message immediately, never queue a notice behind private chunks. */
+  get sendingMessage(): boolean { return this.sending }
 
   constructor(stream: ByteStream, reader: FrameReader, send: CipherState, recv: CipherState, peerKey: Uint8Array, handshakeHash: Uint8Array) {
     this.stream = stream; this.reader = reader
@@ -83,28 +92,32 @@ export class SecureChannel {
   }
 
   /** Sends one application message of any size; chunks never interleave with other messages. */
-  send(message: Uint8Array, allowed: () => boolean = () => true, prepare?: () => Uint8Array | null): Promise<void> {
+  send(message: Uint8Array, allowed: () => boolean = () => true, prepare?: () => Uint8Array | null, trackProgress = true): Promise<void> {
     if (message.length > MAX_APP_MESSAGE) return Promise.reject(new Error('message too large'))
     const run = async () => {
       if (this.closing) return
       const current = prepare ? prepare() : message
       if (!current || !allowed()) return
       if (current.length > MAX_APP_MESSAGE) throw new Error('message too large')
-      let offset = 0
-      do {
-        // Queue admission is not permission to write later, so allowed() is decided at the head.
-        // A started message cannot be skipped on a framed stream: it completes unless the channel
-        // is closing. Revocation and host stop close the channel, so their remaining chunks never leak.
-        if (this.closing) return
-        const end = Math.min(offset + CHUNK, current.length)
-        const plain = new Uint8Array(1 + end - offset)
-        plain[0] = end === current.length ? 1 : 0
-        plain.set(current.subarray(offset, end), 1)
-        const frame = this.sendCipher.encryptWithAd(EMPTY, plain)
-        this.bytesSent += frame.length + 2
-        await writeFrame(this.stream, frame)
-        offset = end
-      } while (offset < current.length)
+      this.sending = true
+      try {
+        let offset = 0
+        do {
+          // Queue admission is not permission to write later, so allowed() is decided at the head.
+          // A started message cannot be skipped on a framed stream: it completes unless the channel
+          // is closing. Revocation and host stop close the channel, so their remaining chunks never leak.
+          if (this.closing) return
+          const end = Math.min(offset + CHUNK, current.length)
+          const plain = new Uint8Array(1 + end - offset)
+          plain[0] = end === current.length ? 1 : 0
+          plain.set(current.subarray(offset, end), 1)
+          const frame = this.sendCipher.encryptWithAd(EMPTY, plain)
+          this.bytesSent += frame.length + 2
+          await writeFrame(this.stream, frame)
+          if (trackProgress) this.bytesSentProgress += frame.length + 2
+          offset = end
+        } while (offset < current.length)
+      } finally { this.sending = false }
     }
     this.queuedBytes += message.length
     const result = this.sendQueue.then(run).finally(() => { this.queuedBytes -= message.length })

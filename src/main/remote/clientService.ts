@@ -2,7 +2,7 @@
 import { join } from 'path'
 import { bytesEqual, type KeyPair } from './noise'
 import { clientHandshake, HandshakeClosed } from './secure'
-import { RpcPeer, RpcDisconnected } from './rpc'
+import { RpcPeer, RpcDisconnected, DEFAULT_KEEPALIVE, type KeepaliveOptions } from './rpc'
 import type { PreparedClientProtocol, RemoteProtocolHello } from './clientProtocol'
 import { decodePairingCode, fromBase64, keyFingerprint, toBase64 } from './pairing'
 import type { RemoteBackend } from './backend'
@@ -22,6 +22,10 @@ export interface ClientDependencies {
   deviceName(): string
   changed(): void
   log?(message: string): void
+  /** Dead-host detection for every connection; false turns it off. Default: ping after 15s of silence, reconnect after 45s. */
+  keepalive?: KeepaliveOptions | false
+  /** First reconnect delay (default 1s, doubling up to 30s). */
+  retryMinMs?: number
 }
 
 /** Pairing data patches the CURRENT disk document; layouts belong only to the Agent state bridge.
@@ -39,6 +43,9 @@ export interface AgentClientPersistence {
 const RETRY_MIN_MS = 1_000
 const RETRY_MAX_MS = 30_000
 const FIRST_CONNECT_TIMEOUT_MS = 45_000
+/** After this many consecutive handshakes the host closed, the status explains the possibilities. It is a hint, never a verdict. */
+const HANDSHAKE_HINT_AFTER = 3
+const HANDSHAKE_CLOSED_DETAIL = 'The host keeps closing the connection during setup. It may be offline, the relay may be unstable, or this device may have been removed on the host. Still retrying; forget this host and pair again if it continues.'
 
 export class RemoteClientService {
   private readonly connections = new Map<string, RemoteConnection>()
@@ -222,7 +229,7 @@ export class RemoteConnection {
   get hostEpoch(): number | undefined { return this.protocolHello?.hostEpoch }
   private stopped = false
   private timer: ReturnType<typeof setTimeout> | null = null
-  private delay = RETRY_MIN_MS
+  private delay: number
   private rejectedHandshakes = 0
   private attempt: AbortController | null = null
   private everConnected = false
@@ -234,6 +241,7 @@ export class RemoteConnection {
   constructor(private host: HostRecord, private readonly deps: ClientDependencies, private readonly update: (address?: TransportAddress, name?: string) => void, private readonly protocol: PreparedClientProtocol) {
     this.hostId = host.id
     this.hostName = host.name
+    this.delay = this.retryMin()
     this.firstConnect = new Promise<void>((resolve, reject) => { this.settleFirst = error => error ? reject(error) : resolve() })
     this.firstConnect.catch(() => {})
     void this.connect()
@@ -267,10 +275,27 @@ export class RemoteConnection {
     this.attempt?.abort()
     const peer = this.peer
     this.peer = null
-    if (peer && intentional) await Promise.race([peer.call('remote.bye').catch(() => {}), new Promise(r => setTimeout(r, 1500))])
+    if (peer && intentional) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([peer.call('remote.bye', undefined, { timeoutMs: 1500 }).catch(() => {}), new Promise(r => { timer = setTimeout(r, 1500) })])
+      clearTimeout(timer)
+    }
     await peer?.close('client closing').catch(() => {})
     this.setState('closed', undefined, false)
     this.settleFirst(new Error('Connection closed'))
+  }
+
+  /** Final state: only for evidence that cannot be a transient network failure. Never reconnects. */
+  private reject(reason: RemoteRejectReason): void {
+    if (this.stopped) return
+    const detail = REJECTED_DETAIL[reason]
+    this.reason = reason
+    this.stopped = true
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.peer = null
+    this.setState('rejected', detail)
+    this.settleFirst(new Error(detail))
   }
 
   private setState(state: RemoteConnectionState, detail?: string, resync = false): void {
@@ -278,6 +303,8 @@ export class RemoteConnection {
     this.detail = detail
     for (const cb of this.stateListeners) cb(resync)
   }
+
+  private retryMin(): number { return this.deps.retryMinMs ?? RETRY_MIN_MS }
 
   private schedule(): void {
     if (this.stopped) return
@@ -304,9 +331,13 @@ export class RemoteConnection {
       }
       if (this.stopped) { await stream.close('client closing'); return }
       const channel = await clientHandshake(stream, { mode: 'resume', identity: this.deps.identity(), hostKey })
-      peer = new RpcPeer(channel)
+      const keepalive = this.deps.keepalive === false ? undefined : this.deps.keepalive ?? DEFAULT_KEEPALIVE
+      peer = new RpcPeer(channel, {}, { keepalive })
+      const session = peer
       let preparedHello: RemoteProtocolHello | undefined, pendingAccess: unknown
       peer.onEvent((name, data) => {
+        // Sent by the host inside this authenticated session: the only evidence of revocation that is not a guess.
+        if (name === 'remote.revoked') { this.reject('revoked'); void session.close('device revoked'); return }
         if (name === 'remote.access') {
           if (!preparedHello) { pendingAccess = data; return }
           const next = this.protocol.access(data, preparedHello)
@@ -331,13 +362,13 @@ export class RemoteConnection {
         this.peer = null
         if (this.stopped) return
         this.setState('reconnecting', 'Connection lost; reconnecting…')
-        this.delay = RETRY_MIN_MS
+        this.delay = this.retryMin()
         this.schedule()
       })
       if (current.closed) throw new Error('Connection lost during setup')
       this.peer = current
       this.rejectedHandshakes = 0
-      this.delay = RETRY_MIN_MS
+      this.delay = this.retryMin()
       const resync = this.everConnected
       this.everConnected = true
       this.setState('connected', undefined, resync)
@@ -346,19 +377,17 @@ export class RemoteConnection {
       await peer?.close('setup failed').catch(() => {})
       if (this.stopped) return
       const message = error instanceof Error ? error.message : String(error)
-      // A pinned-key mismatch is never transient. Repeated mid-handshake closes mean the host
-      // no longer accepts this device; a single one may be a relay drop.
+      // Only authenticated evidence is final: a pinned-key mismatch or an incompatible hello reply (both
+      // verified by the handshake/session), or the host's `remote.revoked` notice. A host that closes during the
+      // handshake looks exactly like a slow or dropping relay, however often it happens, so that stays retryable.
       if (error instanceof HandshakeClosed) this.rejectedHandshakes++
       else this.rejectedHandshakes = 0
-      if (/key mismatch|pinned key|incompatible sPi/.test(message) || this.rejectedHandshakes >= 3) {
-        this.reason = this.rejectedHandshakes >= 3 ? 'revoked' : message.includes('incompatible') ? 'incompatible' : 'key_changed'
-        const detail = REJECTED_DETAIL[this.reason]
-        this.stopped = true
-        this.setState('rejected', detail)
-        this.settleFirst(new Error(detail))
+      if (/key mismatch|pinned key|incompatible sPi/.test(message)) {
+        this.reject(message.includes('incompatible') ? 'incompatible' : 'key_changed')
         return
       }
-      this.setState(this.everConnected ? 'reconnecting' : 'connecting', this.deps.backend.explain(error))
+      const hint = this.rejectedHandshakes >= HANDSHAKE_HINT_AFTER ? HANDSHAKE_CLOSED_DETAIL : this.deps.backend.explain(error)
+      this.setState(this.everConnected ? 'reconnecting' : 'connecting', hint)
       this.deps.log?.('remote connect failed: ' + this.deps.backend.explain(error))
       this.schedule()
     }

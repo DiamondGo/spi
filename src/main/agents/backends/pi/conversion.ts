@@ -50,7 +50,17 @@ export function piState(value: PiState, previous: AgentBackendState, ready: bool
     ...(model ? { selectedModelKey: model.descriptor.key } : { selectedModelKey: undefined }), displayName: value.sessionName,
     // Legacy getState fills missing native queues with []; only real queue_update observations
     // may establish the standard native queue view, so retain previous.nativeQueue here.
-    options: [{ id: 'thinking-level', label: '思考级别', kind: 'unknown', editable: false, displayValue: value.thinkingLevel }] }
+    options: [piThinkingOption(value, previous, model?.descriptor.key)] }
+}
+/** Keep the already-discovered choice shape (and its editability) across native state refreshes such as
+ * spi_session_health/compacted. Only an undiscovered option, or a model change that invalidates the
+ * advertised levels, falls back to the read-only unknown display form. */
+function piThinkingOption(value: PiState, previous: AgentBackendState, modelKey: string | undefined): AgentBackendState['options'][number] {
+  const known = previous.options.find(option => option.id === 'thinking-level')
+  if (known?.kind === 'choice' && modelKey !== undefined && modelKey === previous.selectedModelKey) {
+    return { ...known, value: typeof value.thinkingLevel === 'string' ? value.thinkingLevel : known.value }
+  }
+  return { id: 'thinking-level', label: '思考级别', kind: 'unknown', editable: false, displayValue: value.thinkingLevel }
 }
 export function piMessage(value: unknown, id: string, complete: boolean): AgentMessage | null {
   const native = record(value), role = native.role

@@ -14,7 +14,9 @@ const SGR_COLORS: Record<number, string> = {
   90: '#5c6370', 91: '#e06c75', 92: '#98c379', 93: '#e5c07b',
   94: '#61afef', 95: '#c678dd', 96: '#56b6c2', 97: '#ffffff',
   40: '#1e1e1e', 41: '#4a2c30', 42: '#2c3a2c', 43: '#3a3524',
-  44: '#243447', 45: '#3a2c40', 46: '#243a3d', 47: '#5c6370'
+  44: '#243447', 45: '#3a2c40', 46: '#243a3d', 47: '#5c6370',
+  100: '#3a3f4b', 101: '#6b3a40', 102: '#3b4f3b', 103: '#5a4f32',
+  104: '#33506b', 105: '#51405a', 106: '#33545a', 107: '#8a919e'
 }
 
 // Keep the existing SGR parsing budget (including the CSI introducer).
@@ -25,21 +27,61 @@ function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('')
 }
 
-function color256(n: number): string {
-  if (n < 16) return SGR_COLORS[n] ?? '#abb2bf'
-  if (n < 256) {
-    // 6x6x6 色块
-    if (n >= 16) {
-      const i = n - 16
-      return rgbToHex(
-        (i >> 6) * 51,
-        ((i >> 3) & 7) * 51,
-        (i & 7) * 51
-      )
+// 0-15 复用 SGR 调色板（前景 30-37/90-97，背景 40-47/100-107）。
+function color256(n: number, background = false): string {
+  if (n < 8) return SGR_COLORS[(background ? 40 : 30) + n]
+  if (n < 16) return SGR_COLORS[(background ? 100 : 90) + n - 8]
+  if (n < 232) {
+    // 6x6x6 色块：16 + 36r + 6g + b，每个分量 0-5
+    const i = n - 16
+    const level = (component: number) => component === 0 ? 0 : 55 + component * 40
+    return rgbToHex(
+      level(Math.floor(i / 36)),
+      level(Math.floor(i / 6) % 6),
+      level(i % 6)
+    )
+  }
+  // 24 级灰度：232-255
+  const gray = 8 + (n - 232) * 10
+  return rgbToHex(gray, gray, gray)
+}
+
+const isByte = (n: number | undefined): n is number =>
+  n !== undefined && Number.isInteger(n) && n >= 0 && n <= 255
+
+/** Apply one SGR parameter list. An empty list or an empty parameter means 0 (reset). */
+function applySgr(style: Style, codes: readonly number[]): Style {
+  let next = style
+  for (let k = 0; k < codes.length; k++) {
+    const c = codes[k]
+    if (c === 0) next = {}
+    else if (c === 1) next = { ...next, bold: true }
+    else if (c === 4) next = { ...next, underline: true }
+    else if (c === 22) next = { ...next, bold: false }
+    else if (c === 24) next = { ...next, underline: false }
+    else if (c === 39) next = { ...next, color: undefined }
+    else if (c === 49) next = { ...next, bgColor: undefined }
+    else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) next = { ...next, color: SGR_COLORS[c] }
+    else if ((c >= 40 && c <= 47) || (c >= 100 && c <= 107)) next = { ...next, bgColor: SGR_COLORS[c] }
+    else if (c === 38 || c === 48) {
+      // Extended colour: its sub-parameters belong to this code and must not be re-read as SGR codes.
+      const mode = codes[k + 1]
+      let color: string | undefined
+      if (mode === 5) {
+        const n = codes[k + 2]
+        if (isByte(n)) color = color256(n, c === 48)
+        k += 2
+      } else if (mode === 2) {
+        const r = codes[k + 2]
+        const g = codes[k + 3]
+        const b = codes[k + 4]
+        if (isByte(r) && isByte(g) && isByte(b)) color = rgbToHex(r, g, b)
+        k += 4
+      }
+      if (color) next = c === 38 ? { ...next, color } : { ...next, bgColor: color }
     }
   }
-  // 灰度
-  return rgbToHex(n, n, n)
+  return next
 }
 
 export function renderAnsi(text: string): React.ReactNode[] {
@@ -90,31 +132,8 @@ export function renderAnsi(text: string): React.ReactNode[] {
         const params = text.slice(start + 2, end)
         if (!/^[0-9;]*$/.test(params)) continue
         flush()
-        const codes = params.split(';').map((c) => parseInt(c, 10))
-        for (const c of codes) {
-          if (Number.isNaN(c)) continue
-          if (c === 0) style = {}
-          else if (c === 1) style.bold = true
-          else if (c === 4) style.underline = true
-          else if (c === 22) style.bold = false
-          else if (c === 24) style.underline = false
-          else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) style.color = SGR_COLORS[c]
-          else if ((c >= 40 && c <= 47) || (c >= 100 && c <= 107)) style.bgColor = SGR_COLORS[c]
-          else if (c === 38 && codes[codes.indexOf(38) + 1] === 5) {
-            const n = codes[codes.indexOf(38) + 2]
-            if (Number.isFinite(n)) style.color = color256(n)
-          } else if (c === 38 && codes[codes.indexOf(38) + 1] === 2) {
-            const r = codes[codes.indexOf(38) + 2]
-            const g = codes[codes.indexOf(38) + 3]
-            const b = codes[codes.indexOf(38) + 4]
-            if ([r, g, b].every(Number.isFinite)) style.color = rgbToHex(r, g, b)
-          } else if (c === 48 && codes[codes.indexOf(48) + 1] === 2) {
-            const r = codes[codes.indexOf(48) + 2]
-            const g = codes[codes.indexOf(48) + 3]
-            const b = codes[codes.indexOf(48) + 4]
-            if ([r, g, b].every(Number.isFinite)) style.bgColor = rgbToHex(r, g, b)
-          }
-        }
+        const codes = params === '' ? [0] : params.split(';').map((c) => (c === '' ? 0 : parseInt(c, 10)))
+        style = applySgr(style, codes)
       }
       continue
     }

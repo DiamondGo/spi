@@ -206,9 +206,21 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
     // Backend freeze precedes callbacks; failure retains the owner for explicit retry.
     entry.projection.lifecycle('closing')
     void work.then(() => { if (this.sessions.get(id) === entry) { entry.projection.lifecycle('closed'); this.sessions.delete(id) }; resolve() }, () => {
-      entry.closing = undefined; entry.mode = 'recovery-failed'; entry.projection.invalidate('disconnected'); reject(new AgentOperationError('unavailable'))
+      entry.closing = undefined
+      if (this.sessions.get(id) === entry) this.projectFailedOwner(entry, entry.projection)
+      reject(new AgentOperationError('unavailable'))
     })
     return closing
+  }
+  /** One failure projection for a retained owner after a failed close/recovery: mode, lifecycle and
+   * synchronization must agree. A stale `closing`/`recovering` lifecycle would let any later snapshot
+   * event override `recovery-failed` in clients and hide the retry/close actions.
+   */
+  private projectFailedOwner(entry: ProjectedSession, projection: SessionProjection): void {
+    entry.mode = 'recovery-failed'
+    projection.setAutomation(false)
+    if (!this.shuttingDown) projection.lifecycle('open') // Shutdown keeps its own closing/closed projection.
+    projection.invalidate('disconnected')
   }
   private readonly replacements = new Set<(event: AgentBindingReplaced) => void>()
   private readonly beforeReplacements = new Set<(event: AgentBindingReplaced) => void>()
@@ -272,8 +284,9 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
       resolve(next.binding())
     }).catch(error => {
       if (this.sessions.get(target.sessionId) === entry && entry.projection === old) {
-        entry.mode = committed ? 'recovery-failed' : previousMode; entry.candidate = undefined
-        if (committed) old.invalidate('disconnected') // An admission rejection leaves the live owner and projection untouched.
+        entry.candidate = undefined
+        if (committed) this.projectFailedOwner(entry, old) // An admission rejection leaves the live owner and projection untouched.
+        else entry.mode = previousMode
       }
       reject(error instanceof AgentOperationError ? error : new AgentOperationError('unavailable'))
     }).finally(() => { if (entry.recovering === flight) { entry.recovering = undefined; entry.recoveryWaiters = undefined } })

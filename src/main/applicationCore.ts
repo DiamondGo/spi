@@ -78,6 +78,7 @@ export function createApplicationCore(dependencies: ApplicationCoreDependencies)
       catch (error) { void dispose().catch(() => { }); throw error }
     },
     handleLaunch(argv, cwd) {
+      if (state === 'disposed') return
       if (state !== 'started' || !active) throw new Error('Application core is not started')
       active.handleLaunch(argv, cwd)
     },
@@ -134,7 +135,9 @@ function startApplicationCore(dependencies: ApplicationCoreDependencies, service
     } catch { console.error('[sPi] Invalid directory request; use --cwd=DIR with an existing directory') }
   }
   function handleLaunch(argv: string[], cwd: string): void {
-    ensureRunning(); queueLaunch(argv, cwd)
+    // A second instance can arrive after Quit is committed but before will-quit.
+    if (disposed || shutdownStarted) return
+    queueLaunch(argv, cwd)
     const win = localWindows()[0] ?? liveWindows()[0]
     if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
   }
@@ -508,7 +511,7 @@ function startApplicationCore(dependencies: ApplicationCoreDependencies, service
 
   api.handle('fs:list-dirs', async (_caller, path: string) => {
     const entries = await readdir(path, { withFileTypes: true })
-    return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name)
+    return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort().slice(0, 10000)
   })
   api.handle('fs:list-files', async (_caller, path: string) => {
     const entries = await readdir(path, { withFileTypes: true })
@@ -623,7 +626,7 @@ function startApplicationCore(dependencies: ApplicationCoreDependencies, service
     traceLifecycle('before-quit')
     if (!quitting.allowed) { event.preventDefault(); requestQuit() }
   })
-  onApp('activate', () => { if (!disposed && !ownedWindowCount()) createWindow() })
+  onApp('activate', () => { if (!disposed && !shutdownStarted && !ownedWindowCount()) createWindow() })
   queueLaunch(process.argv, process.cwd())
   if (process.platform === 'darwin') app.dock?.setIcon(appIcon)
   getAgentManager() // Passive registration: availability is an explicit read, never a startup prerequisite.

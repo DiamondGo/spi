@@ -209,8 +209,9 @@ export class TerminalManager {
     signalOwned(pids, 'SIGHUP')
     const kill = () => {
       if (process.platform === 'linux') signalOwned(pids, 'SIGKILL')
-      // node-pty owns the console/process on other platforms; no system-wide name matching.
-      else { try { entry.pty.kill() } catch {} }
+      // POSIX node-pty defaults to SIGHUP; escalation must explicitly request SIGKILL.
+      // ConPTY owns the Windows console/process and ignores POSIX signals.
+      else { try { entry.pty.kill(process.platform === 'win32' ? undefined : 'SIGKILL') } catch {} }
     }
     if (force) kill()
     else {

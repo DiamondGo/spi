@@ -99,6 +99,21 @@ function fake() {
     m.closeOwner(remote);assert.equal(m.get('a',remote),null);assert.ok(m.get('b',local))
     assert.deepEqual(emitted,[remote]);m.closeAll()
   })
+  await check('macOS force-close and delayed escalation explicitly send SIGKILL',()=>{
+    const descriptor=Object.getOwnPropertyDescriptor(process,'platform'),set=global.setTimeout
+    const p=fake(),signals=[];p.kill=signal=>signals.push(signal)
+    const m=new TerminalManager(()=>{},()=>p)
+    try {
+      Object.defineProperty(process,'platform',{...descriptor,value:'darwin'})
+      m.open('force',tmp,1,80,12);m.closeSession('force',true)
+      assert.deepEqual(signals,[undefined,'SIGKILL'])
+      signals.length=0;let expire
+      global.setTimeout=fn=>{expire=fn;return {unref(){}}}
+      m.open('delayed',tmp,1,80,12);m.closeSession('delayed')
+      assert.deepEqual(signals,[undefined]);expire();assert.deepEqual(signals,[undefined,'SIGKILL'])
+      assert.equal(m.cleanup.size,0)
+    } finally { global.setTimeout=set;Object.defineProperty(process,'platform',descriptor);m.closeAll() }
+  })
   await check('native spawn failure leaves no orphan terminal entry',()=>{
     const m=new TerminalManager(()=>{},()=>{throw Error('native missing')})
     assert.throws(()=>m.open('a',tmp,1,80,12));assert.equal(m.get('a',1),null)

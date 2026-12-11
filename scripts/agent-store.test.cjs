@@ -1482,6 +1482,55 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       store.dispose()
     })
 
+    await check('a draft-keeping placeholder left by a host close can be reopened and carries its draft and images to the live tab', async () => {
+      const reference = { agentBackendId: 'fixture-a', profileId: 'test-profile', locator: 'urn:hist-1' }
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/work', reference })
+      const image = { mimeType: 'image/png', data: 'AAAA' }
+      store.setDraft(tab.key, 'unsent words')
+      store.setPendingImages(tab.key, () => [image])
+      store.setSendMode(tab.key, 'steer')
+      await h.manager.closeSession(tab.sessionId)
+      for (let i = 0; i < 10; i++) await tick()
+      const dead = store.getState().tabs[tab.key]
+      assert.equal(dead.binding, null)
+      assert.equal(dead.restoreReference.locator, reference.locator)
+
+      assert.equal(await store.reopenDetachedTab('no-such-tab'), null)
+      const open = h.api.open; let release, opens = 0
+      const gate = new Promise(resolve => { release = resolve })
+      h.api.open = async (...args) => { opens++; await gate; return open(...args) }
+      const first = store.reopenDetachedTab(tab.key), second = store.reopenDetachedTab(tab.key)
+      assert.equal(first, second, 'double-click joins one reopen and cannot duplicate the draft')
+      await tick(); store.setDraft(tab.key, 'latest words typed while reopening')
+      release(); const reopened = await first; await second
+      assert.equal(opens, 1)
+      assert.ok(reopened?.binding, 'the placeholder becomes a live session again')
+      assert.equal(reopened.binding.identity.reference.locator, reference.locator)
+      const state = store.getState()
+      const withRef = Object.values(state.tabs).filter(item => (item.binding?.identity.reference ?? item.restoreReference)?.locator === reference.locator)
+      assert.equal(withRef.length, 1, 'no dead duplicate is left behind')
+      assert.equal(withRef[0].binding !== null, true)
+      assert.equal(withRef[0].ui.draft, 'latest words typed while reopening', 'the latest unsent draft is migrated, not an earlier snapshot')
+      assert.deepEqual(withRef[0].ui.pendingImages, [image])
+      assert.equal(withRef[0].ui.sendMode, 'steer')
+      assert.equal(state.activeTabKey, withRef[0].key)
+      assert.equal(state.tabOrder.length, 1)
+      assert.equal(await store.reopenDetachedTab(withRef[0].key), null, 'a live tab is not a reopen target')
+
+      // A failing open leaves the placeholder, with its draft, in place.
+      await h.manager.closeSession(withRef[0].sessionId)
+      for (let i = 0; i < 10; i++) await tick()
+      const failing = Object.values(store.getState().tabs).find(item => item.binding === null)
+      assert.ok(failing, 'draft still keeps a placeholder after the second close')
+      h.api.open = async () => ({ ok: false, error: { code: 'unavailable' } })
+      assert.equal(await store.reopenDetachedTab(failing.key), null)
+      assert.equal(store.getState().tabs[failing.key].ui.draft, 'latest words typed while reopening')
+      store.dispose()
+    })
+
     await check('a dropped event is repaired from host replay with one eventsSince request, not one per later event', async () => {
       const h = createHostHarness()
       const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })

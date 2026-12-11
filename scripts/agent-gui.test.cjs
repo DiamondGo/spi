@@ -36,7 +36,9 @@ function buildTestBarrel() {
     [
       `export { default as AgentApp } from ${JSON.stringify(path.join(root, 'src/renderer/src/AgentApp.tsx'))}`,
       `export { AgentStore } from ${JSON.stringify(path.join(root, 'src/renderer/src/agentStore.ts'))}`,
-      `export { AgentChatView, AgentInteractionCard } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentChatView.tsx'))}`,
+      `export { AgentChatView, AgentInteractionCard, copyHandler, watchDeadline, thinkingToggleCollapsed } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentChatView.tsx'))}`,
+      `export { detectCompletionTrigger, isCompletionCurrent, createFileCompletionLoader } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentInputBar.tsx'))}`,
+      `export { openSessionRow } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentSidebar.tsx'))}`,
       `export { AgentSettingsDialog } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentSettingsDialog.tsx'))}`,
       `export { AgentBootstrapGate } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentBootstrapGate.tsx'))}`,
       `export { AgentSessionHealthBanner } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentSessionHealthBanner.tsx'))}`,
@@ -339,6 +341,7 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
     const mainInputs = inspectInputs('src/renderer/src/main.tsx')
 
     const { AgentApp, AgentStore, AgentI18nProvider, AgentChatView, AgentInteractionCard, AgentSettingsDialog, AgentBootstrapGate, AgentSessionHealthBanner, AgentSessionActionDialog, createAgentBootstrapPort, agentTranslate, localizeMessageError, localizeAgentError, localizeBootstrapCode, localizeAgentNotification } = barrel.mod
+    const { copyHandler, watchDeadline, thinkingToggleCollapsed, detectCompletionTrigger, isCompletionCurrent, openSessionRow } = barrel.mod
     const agentAppBundle = { inputs: barrel.inputs }
 
     await check('production main.tsx bundles the standard Agent graph, and new Agent modules have zero legacy Pi/IPC dependencies', () => {
@@ -1081,6 +1084,149 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.equal(typeof AgentSessionActionDialog, 'function')
       assert.ok(AgentI18nProvider)
       store.dispose()
+    })
+
+    await check('Ctrl+C copy handler copies the user selection, falling back to the block source only without one', () => {
+      const copied = (handler) => {
+        const data = {}
+        let prevented = false
+        handler({ clipboardData: { setData: (type, value) => { data[type] = value } }, preventDefault: () => { prevented = true } })
+        return { data, prevented }
+      }
+      assert.deepEqual(copied(copyHandler('whole **markdown** block', () => 'markdown')), { data: { 'text/plain': 'markdown' }, prevented: true })
+      assert.deepEqual(copied(copyHandler('whole **markdown** block', () => '')), { data: { 'text/plain': 'whole **markdown** block' }, prevented: true })
+      // No document in this runtime: the default selection reader must not throw.
+      assert.equal(copied(copyHandler('block')).data['text/plain'], 'block')
+    })
+
+    await check('approval deadline watcher keeps re-arming past the 60 s chunk and stops when cancelled', () => {
+      let now = 1_000_000
+      const timers = []
+      const clock = {
+        now: () => now,
+        setTimeout: (handler, ms) => { const timer = { handler, at: now + ms, cleared: false }; timers.push(timer); return timer },
+        clearTimeout: timer => { timer.cleared = true },
+      }
+      const advance = ms => {
+        const target = now + ms
+        for (;;) {
+          const due = timers.filter(t => !t.cleared && !t.fired && t.at <= target).sort((a, b) => a.at - b.at)[0]
+          if (!due) break
+          now = due.at; due.fired = true; due.handler()
+        }
+        now = target
+      }
+      const ticks = []
+      watchDeadline(now + 150_000, () => ticks.push(now), clock)
+      advance(59_000)
+      assert.equal(ticks.length, 0)
+      advance(120_000) // 179 s total: crosses the first 60 s chunk and the deadline
+      assert.ok(ticks.length >= 3, `expected a tick per chunk up to the deadline, got ${ticks.length}`)
+      assert.ok(ticks.at(-1) >= 1_000_000 + 150_000, 'the last tick is at or after the deadline')
+      const settled = ticks.length
+      advance(600_000)
+      assert.equal(ticks.length, settled, 'no further timers once the deadline has passed')
+
+      const cancelled = []
+      const cancel = watchDeadline(now + 500_000, () => cancelled.push(1), clock)
+      advance(61_000); assert.ok(cancelled.length >= 1)
+      cancel(); const before = cancelled.length
+      advance(600_000); assert.equal(cancelled.length, before)
+
+      const immediate = []
+      watchDeadline(now - 1, () => immediate.push(1), clock)
+      assert.deepEqual(immediate, [1], 'an already-expired deadline reports immediately')
+    })
+
+    await check('thinking toggle records only user changes, never the open state React applied itself', () => {
+      // Rendered open (streaming) and DOM open: mount/echo event -> ignore, so completion can still auto-collapse.
+      assert.equal(thinkingToggleCollapsed(false, true), null)
+      // Rendered collapsed (complete) and DOM closed: the auto-collapse echo -> ignore.
+      assert.equal(thinkingToggleCollapsed(true, false), null)
+      // User expanded a collapsed block / collapsed an open one.
+      assert.equal(thinkingToggleCollapsed(true, true), false)
+      assert.equal(thinkingToggleCollapsed(false, false), true)
+    })
+
+    await check('file completions share in-flight directory reads, isolate cwd, cache success and retry failures', async () => {
+      let finish, calls = []
+      const loader = barrel.mod.createFileCompletionLoader({ listFiles: cwd => { calls.push(cwd); return new Promise(resolve => { finish = resolve }) } })
+      const first = loader('/work'), selected = loader('/work'), typedAgain = loader('/work')
+      assert.equal(first, selected); assert.equal(first, typedAgain)
+      await Promise.resolve(); assert.deepEqual(calls, ['/work'], 'onChange/onSelect and more keystrokes share one host round-trip')
+      const files = [{ name: 'src', isDir: true }]; finish(files)
+      assert.deepEqual(await Promise.all([first, selected, typedAgain]), [files, files, files])
+      assert.equal(await loader('/work'), files); assert.equal(calls.length, 1)
+      const other = loader('/other'); await Promise.resolve(); finish([]); await other
+      assert.deepEqual(calls, ['/work', '/other'])
+      let attempts = 0
+      const retry = barrel.mod.createFileCompletionLoader({ listFiles: async () => { if (++attempts === 1) throw Error('offline'); return files } })
+      const failed = retry('/work'); assert.equal(failed, retry('/work'))
+      await assert.rejects(failed, /offline/); assert.equal(await retry('/work'), files); assert.equal(attempts, 2)
+    })
+    await check('completion popup is only actionable while the cursor is still inside a trigger of the same kind', () => {
+      assert.deepEqual(detectCompletionTrigger('see @src', 8), { type: 'file', prefix: 'src', start: 4 })
+      assert.deepEqual(detectCompletionTrigger('/com', 4), { type: 'command', prefix: 'com', start: 0 })
+      assert.equal(detectCompletionTrigger('mail a@b', 8), null)
+      const file = { type: 'file', prefix: 'src', start: 4 }
+      assert.equal(isCompletionCurrent(file, 'see @src', 8), true)
+      assert.equal(isCompletionCurrent(file, 'see @src and more', 17), false, 'cursor left the token: stale')
+      assert.equal(isCompletionCurrent(file, '/compact', 8), false, 'kind changed: stale')
+      assert.equal(isCompletionCurrent(file, 'see @test', 9), false, 'same kind but different prefix: stale')
+      assert.equal(isCompletionCurrent(file, '@src see @src', 4), false, 'same prefix but a different token: stale')
+      assert.equal(isCompletionCurrent({ type: 'command', prefix: 'com', start: 0 }, 'plain text', 10), false)
+    })
+
+    await check('sidebar history click reopens a detached placeholder instead of only focusing it', async () => {
+      const calls = []
+      const store = {
+        setActiveTab: key => calls.push(['active', key]),
+        openHistoryEntry: async (reference, cwd) => { calls.push(['history', reference.locator, cwd]); return null },
+        reopenDetachedTab: async key => { calls.push(['reopen', key]); return reopenResult },
+      }
+      const reference = { agentBackendId: 'b', profileId: 'p', locator: 'urn:1' }
+      let reopenResult = { key: 'new' }
+      const live = { key: 'live', binding: { sessionId: 's' }, restoreReference: undefined }
+      const detached = { key: 'dead', binding: null, restoreReference: reference }
+      const unavailable = { key: 'placeholder', binding: null, restoreReference: reference, unavailableItemId: 'item-1' }
+
+      await openSessionRow(store, { liveTab: live, reference }, '/w')
+      await openSessionRow(store, { liveTab: detached, reference }, '/w')
+      await openSessionRow(store, { liveTab: unavailable, reference }, '/w')
+      await openSessionRow(store, { liveTab: undefined, reference }, '/w')
+      assert.deepEqual(calls, [
+        ['active', 'live'],
+        ['reopen', 'dead'],
+        ['active', 'placeholder'],
+        ['history', 'urn:1', '/w'],
+      ])
+      calls.length = 0
+      reopenResult = null // reopen failed: the tab (and its draft) must still be reachable.
+      await openSessionRow(store, { liveTab: detached, reference }, '/w')
+      assert.deepEqual(calls, [['reopen', 'dead'], ['active', 'dead']])
+    })
+
+    await check('renderer wiring: IME guard, drag-persist split, stable menu effect, per-tab title bar busy', () => {
+      const read = rel => fs.readFileSync(path.join(root, rel), 'utf8')
+      const sidebar = read('src/renderer/src/components/agent/AgentSidebar.tsx')
+      const pathInput = sidebar.slice(sidebar.indexOf('session-list-path-input'))
+      assert.match(pathInput.slice(0, pathInput.indexOf('onBlur')), /isImeComposing\(e\)\) return[\s\S]*e\.key === 'Enter'/, 'path input Enter/Escape must be IME-guarded')
+
+      // Dragging updates the store live but persists only on commit (pointer up / key / double click).
+      const split = sidebar.slice(sidebar.indexOf('function AgentSidebarSplit'), sidebar.indexOf('function AgentDirectoryTree'))
+      const onPointerMove = split.slice(split.indexOf('onPointerMove'), split.indexOf('onPointerUp'))
+      assert.match(onPointerMove, /onChange\(/)
+      assert.doesNotMatch(onPointerMove, /onCommit|onPersistLayout/)
+      assert.match(split.slice(split.indexOf('onPointerUp')), /onCommit\(\)/)
+      assert.match(sidebar, /onChange=\{val => store\.setSidebarSplit\(val\)\}\s*onCommit=\{onPersistLayout\}/)
+
+      const icons = read('src/renderer/src/components/agent/AgentIcons.tsx')
+      const menuEffectDeps = icons.slice(icons.indexOf('export function AgentContextMenu')).match(/\}, \[([^\]]*)\]\)/)
+      assert.ok(menuEffectDeps && !/onClose/.test(menuEffectDeps[1]), 'menu effect must not depend on the caller\'s inline onClose: ' + menuEffectDeps?.[1])
+
+      const titleBar = read('src/renderer/src/components/agent/AgentTitleBar.tsx')
+      assert.match(titleBar, /<AgentContextUsageControl key=\{activeTab\.key\}/)
+      assert.match(titleBar, /yoloBusy = activeTab !== null && yoloBusyKeys\.has\(activeTab\.key\)/)
     })
 
     completed = true

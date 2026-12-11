@@ -1,3 +1,4 @@
+import { CursorLimitError, CURSOR_TOOL_CALL_LIMIT } from './limits'
 import type { AgentBackendChange } from '../../../../shared/agent/events'
 import type { AgentMessage, AgentMessageBlock, AgentMessageErrorCode, AgentToolCall } from '../../../../shared/agent/messages'
 
@@ -49,18 +50,18 @@ export class CursorProjection {
   }
   private add(block: AgentMessageBlock): void {
     const message = this.message()
-    if (message.blocks.length >= 4096) throw new Error('block-count-limit')
+    if (message.blocks.length >= 4096) throw new CursorLimitError('block-count-limit')
     message.blocks = [...message.blocks, block]
     this.emit({ type: 'block', operation: 'replace', messageId: message.id, block: structuredClone(block) })
   }
   private text(text: string, kind: 'text' | 'thinking'): void {
     if (!text) return
-    if (text.length > 1024 * 1024 || this.contentCharacters + text.length > 2 * 1024 * 1024) throw new Error('content-limit')
+    if (text.length > 1024 * 1024 || this.contentCharacters + text.length > 2 * 1024 * 1024) throw new CursorLimitError('content-limit')
     this.contentCharacters += text.length
     if (kind === 'text') this.totalText += text
     const message = this.message(), last = message.blocks.find(block => block.id === this.activeBlock)
     if (last?.kind === kind && !last.complete) {
-      if (last.text.length + text.length > 1024 * 1024) throw new Error('block-limit')
+      if (last.text.length + text.length > 1024 * 1024) throw new CursorLimitError('block-limit')
       message.blocks = message.blocks.map(block => block === last ? { ...last, text: last.text + text } : block)
       this.emit({ type: 'block', operation: 'append', messageId: message.id, blockId: last.id, text })
     } else {
@@ -123,10 +124,10 @@ export class CursorProjection {
       const name = keys[0].replace(/ToolCall$/, ''), payload = object(native[keys[0]])
       let id = this.calls.get(event.call_id), tool = this.tools.find(item => item.id === id)
       if (!tool) {
-        if (this.calls.size >= 1024) throw new Error('tool-count-limit')
+        if (this.calls.size >= CURSOR_TOOL_CALL_LIMIT) throw new CursorLimitError('tool-count-limit')
         const message = this.message(); id = `${message.id}:tool:${event.call_id}`; this.calls.set(event.call_id, id)
         const blockId = `${message.id}:block:${++this.block}`, input = object(payload.args)
-        if (JSON.stringify(input).length > 1024 * 1024) throw new Error('tool-input-limit')
+        if (JSON.stringify(input).length > 1024 * 1024) throw new CursorLimitError('tool-input-limit')
         tool = { id, messageId: message.id, blockId, name, input, status: 'running', output: [], fileChanges: [], startedAt: Date.now() }
         this.tools.push(tool); this.add({ id: blockId, messageId: message.id, kind: 'tool-call', toolCallId: id, name, inputText: JSON.stringify(input), complete: true })
       } else if (tool.name !== name || tool.status !== 'running') throw new Error('conflicting-tool')
@@ -134,7 +135,7 @@ export class CursorProjection {
         const result = object(payload.result), failed = ['error', 'failure', 'rejected', 'permissionDenied', 'spawnError', 'timeout'].some(key => key in result)
         const output = object(result.success ?? result.failure)
         const text = [output.stdout, output.stderr, output.content, output.output].filter(value => typeof value === 'string').join('\n')
-        if (text.length > 1024 * 1024) throw new Error('tool-output-limit')
+        if (text.length > 1024 * 1024) throw new CursorLimitError('tool-output-limit')
         // An unrecognized completion is not evidence of success.
         const knownSuccess = result.success !== null && typeof result.success === 'object' && !Array.isArray(result.success)
         tool.status = failed || !knownSuccess ? 'failed' : 'succeeded'; tool.endedAt = Date.now()
@@ -145,7 +146,7 @@ export class CursorProjection {
     if (event.type === 'result') {
       if (this.sawResult) throw new Error('duplicate-result')
       const text = string(event.result)
-      if (text.length > 2 * 1024 * 1024) throw new Error('result-limit')
+      if (text.length > 2 * 1024 * 1024) throw new CursorLimitError('result-limit')
       this.resultSucceeded = event.subtype === 'success' && event.is_error === false
       if (this.resultSucceeded) {
         if (typeof event.result !== 'string' || !text.startsWith(this.totalText)) throw new Error('conflicting-result')

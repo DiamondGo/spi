@@ -20,6 +20,13 @@
 
 **Summary (English).** Remote access lets one sPi desktop open a window onto another sPi host behind NAT/firewalls, relayed through Microsoft Dev Tunnels and end-to-end encrypted by sPi itself. **It requires the GitHub CLI (`gh`) to be installed and signed in to the same GitHub account on both machines.** Dev Tunnels rejects GitHub tokens issued to third-party OAuth Apps (`invalid_token`), but accepted the token from `gh auth token` in our tests. sPi reads that token on demand, keeps it in memory only and sends it only to the Dev Tunnels management/relay service. Local sessions do not need a GitHub account, `gh` or Dev Tunnels. From 0.3.2, desktop version checks contact the public GitHub release API without credentials.
 
+## 未发布源码：连接存活检测与已知限制
+
+- 周期心跳默认在 15 秒没有入站进展后发起探测，以 45 秒静默超时判断死连接；同设备重连还会对旧连接发起静默超时不超过 5 秒的探测（ping 排队期间可被业务发送进展延长）。入站进展包括尚未收齐的加密帧，不要求先收到完整业务消息或 ping 回复。
+- 成功写入本地缓冲区不代表对端在线。只有 ping 仍排在业务消息后、尚未开始写出时，业务帧的发送进展才可延长探测，避免健康连接在发送大快照时被误断开；ping 到达发送队首后，只认入站进展。持续推送小型流式事件不能替死连接续命。
+- **已知 P3 限制（暂不修改）：**本地监听 socket 启动后的任何 `error` 都按监听失败处理，host 会断开现有远程连接并重启监听。因此 `EMFILE` 等暂时性的 accept 错误也可能连带断开所有在线设备；后续可区分可恢复的 accept 错误与真正的监听器失效。本地会话不受该监听重启影响。
+- 确定性内存流／回环测试覆盖双向静默丢包下持续小事件、显式探测、大快照排队与入站部分帧，以及旧连接驱逐后的控制权接替。这些测试不等同于真实 TCP 缓冲耗尽、笔记本休眠或 Dev Tunnels 服务验收。
+
 ## 0.3.2：凭据检查按需触发
 
 打开通用设置或检查更新不会检查远程访问的系统凭据存储，也不会触发钥匙串授权。点击设置中的“管理远程访问”后才挂载远程设置并检查凭据；启用／恢复远程托管仍保留原来的强制凭据保护检查，没有增加明文回退。新版本更新功能不依赖 `gh` 登录或 Dev Tunnels。

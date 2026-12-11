@@ -162,6 +162,10 @@ export class MessageQueue {
           if (!d.committed || result?.status !== 'accepted' || !['started', 'queued', 'handled', 'acknowledged'].includes(result.disposition)) { this.retained(id, d, true); break }
           s.items = s.items.filter(x => x !== item)
           s.waiting = result.disposition !== 'handled' && s.settled === d.settled
+          // Publish the removal NOW. The snapshot is readable during the state() await below; leaving the
+          // old version attached to new content makes projections report a false same-version conflict.
+          this.emit(id)
+          if (this.sessions.get(id) !== s) return
           if (result.disposition === 'acknowledged' && !s.busy && s.waiting) {
             try {
               const current = await this.deps.state(id)
@@ -169,9 +173,8 @@ export class MessageQueue {
               if (typeof current?.busy !== 'boolean' || typeof current.activeRun !== 'boolean' || current.activeRun && !current.busy) throw new Error('Invalid outbox state')
               if (!current.busy) s.waiting = false
             }
-            catch { if (this.sessions.get(id) !== s) return; s.paused = true; s.waiting = false; this.failed(id) }
+            catch { if (this.sessions.get(id) !== s) return; s.paused = true; s.waiting = false; this.emit(id); this.failed(id) }
           }
-          this.emit(id)
         } finally { if (this.dispatches.get(id) === d) this.dispatches.delete(id) }
       }
     } catch { if (this.sessions.get(id) === s) { s.paused = true; this.emit(id); this.failed(id) } }

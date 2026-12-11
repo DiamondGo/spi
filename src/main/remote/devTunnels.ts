@@ -85,6 +85,8 @@ export class DevTunnelsTransport implements Transport {
     const local = await new LoopbackTransport(port).listen(onStream)
     const host = new TunnelRelayTunnelHost(this.management)
     const listeners = new Set<(s: TransportStatus, d?: string) => void>()
+    // The local forwarding server breaking is invisible to the relay; surface it so the host restarts the listener.
+    const offLocal = local.onStatus((status, detail) => { for (const cb of [...listeners]) { try { cb(status, detail) } catch { /* Watchers are independent. */ } } })
     host.connectionStatusChanged(e => {
       for (const cb of listeners) cb(statusMap[e.status] ?? 'disconnected', e.disconnectError?.message)
     })
@@ -94,7 +96,7 @@ export class DevTunnelsTransport implements Transport {
     return {
       address,
       onStatus: cb => { listeners.add(cb); return () => listeners.delete(cb) },
-      close: async () => { await host.dispose().catch(() => {}); await local.close() }
+      close: async () => { offLocal(); await host.dispose().catch(() => {}); await local.close() }
     }
   }
 

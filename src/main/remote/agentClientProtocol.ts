@@ -1,5 +1,6 @@
 import type { PreparedClientProtocol, RemoteProtocolHello } from './clientProtocol'
 import { AGENT_PROTOCOL_VERSION, INCOMPATIBLE_AGENT_PROTOCOL, decodeAgentCall, decodeAgentReply, decodeAgentEvent, remoteFailure, wireObject } from './agentProtocol'
+import { HELLO_CALL_TIMEOUT_MS } from './rpc'
 import { RemoteClientService, type AgentClientPersistence, type ClientDependencies } from './clientService'
 /** The only v3 channels whose reply is a raw host value rather than an AgentApiResult envelope. */
 const AUXILIARY_HOST_CHANNELS: ReadonlySet<string> = new Set(['app:home', 'fs:list-dirs', 'fs:list-files'])
@@ -7,7 +8,8 @@ const positive = (v: unknown) => Number.isSafeInteger(v) && (v as number) > 0
 const validId = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 256
 export const AGENT_CLIENT_PROTOCOL: PreparedClientProtocol = {
   async hello(peer, deviceName) {
-    const value: any = await peer.call('remote.hello', { protocol: AGENT_PROTOCOL_VERSION, deviceName })
+    // Hello is a quick exchange: a silent host must fail the attempt, not hold the connection in setup forever.
+    const value: any = await peer.call('remote.hello', { protocol: AGENT_PROTOCOL_VERSION, deviceName }, { timeoutMs: HELLO_CALL_TIMEOUT_MS })
     if (value?.protocol !== AGENT_PROTOCOL_VERSION || !['control', 'read-only'].includes(value.access) || !validId(value.connectionId) || !positive(value.roleVersion) || !positive(value.hostEpoch)) throw new Error(INCOMPATIBLE_AGENT_PROTOCOL)
     wireObject(value, ['protocol', 'hostName', 'deviceId', 'access', 'connectionId', 'roleVersion', 'hostEpoch'])
     return { protocol: AGENT_PROTOCOL_VERSION, hostName: typeof value.hostName === 'string' ? value.hostName.slice(0, 64) : 'sPi host', access: value.access, connectionId: value.connectionId, roleVersion: value.roleVersion, hostEpoch: value.hostEpoch }

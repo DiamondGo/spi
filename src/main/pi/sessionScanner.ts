@@ -1,6 +1,6 @@
 import { constants } from 'fs'
 import { open, readdir, realpath, stat } from 'fs/promises'
-import { createInterface } from 'readline'
+import { StringDecoder } from 'string_decoder'
 import type { SessionMeta } from '../../shared/types'
 import { inspectSessionFile, sessionScope, type PiScopeInput } from './sessionFiles'
 import { nativePiPathContext, piAgentDirectory, piCwdSlug, piPathApi, piPathKey, resolvePiPath, resolvePiSessionScope, type PiSessionScope } from '../agents/backends/pi/sessionPaths'
@@ -15,15 +15,34 @@ function extractUserText(content: unknown): string | undefined {
   }
   return undefined
 }
+/** Pi JSONL is framed by LF only. readline also splits on lone CR and U+2028/U+2029, which are legal
+ * unescaped inside JSON strings and would cut a valid record in two. A trailing CR belongs to CRLF. */
+export async function* lfLines(input: AsyncIterable<string | Buffer>): AsyncGenerator<string> {
+  const decoder = new StringDecoder('utf8')
+  let parts: string[] = []
+  for await (const chunk of input) {
+    const text = typeof chunk === 'string' ? chunk : decoder.write(chunk)
+    let start = 0, end: number
+    while ((end = text.indexOf('\n', start)) >= 0) {
+      parts.push(text.slice(start, end))
+      const line = parts.join('').replace(/\r$/, ''); parts = []
+      yield line; start = end + 1
+    }
+    if (start < text.length) parts.push(text.slice(start))
+  }
+  const tail = decoder.end()
+  if (tail) parts.push(tail)
+  if (parts.length) yield parts.join('').replace(/\r$/, '')
+}
 async function parseSessionFile(file: string, scope: PiSessionScope): Promise<SessionMeta | null> {
   try {
     const checked = await inspectSessionFile(file, scope), handle = await open(checked.file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     try {
       const opened = await handle.stat()
       if (!opened.isFile() || opened.dev !== checked.stats.dev || opened.ino !== checked.stats.ino) return null
-      const stream = handle.createReadStream({ autoClose: false, start: 0 }), lines = createInterface({ input: stream, crlfDelay: Infinity })
+      const stream = handle.createReadStream({ autoClose: false, start: 0 })
       let name: string | undefined, title: string | undefined, bytes = 0
-      try { for await (const line of lines) {
+      try { for await (const line of lfLines(stream)) {
         bytes += Buffer.byteLength(line) + 1
         if (!line.trim() || (bytes > READ_CAP && !/"type"\s*:\s*"session_info"/.test(line.slice(0, 512)))) continue
         let rec: Record<string, unknown>
@@ -33,7 +52,7 @@ async function parseSessionFile(file: string, scope: PiSessionScope): Promise<Se
           const message = rec.message as { role?: string; content?: unknown } | undefined
           if (message?.role === 'user') title = extractUserText(message.content)
         }
-      } } finally { lines.close(); stream.destroy() }
+      } } finally { stream.destroy() }
       return { path: checked.file, id: checked.header.id, cwd: checked.header.cwd,
         createdAt: checked.header.timestamp ?? new Date(opened.mtimeMs).toISOString(), mtime: opened.mtimeMs, name, title }
     } finally { await handle.close() }

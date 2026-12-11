@@ -6,9 +6,12 @@ module.exports=async function(context){
   const configFiles=[path.join(os.homedir(),'.pi/agent/settings.json'),path.join(workspace,'.pi/settings.json'),legacy]
   const hashes=()=>configFiles.map(f=>[f,fs.existsSync(f)?createHash('sha256').update(fs.readFileSync(f)).digest('hex'):null]),before=hashes(),errors=[]
   const namingRequests=[]
+  const performanceMetrics={}
+  const performanceFixture=process.argv.includes('--render-performance')?require('./render-performance-fixture.cjs'):null
   const server=http.createServer(async(req,res)=>{try{
     let raw='';for await(const chunk of req)raw+=chunk
     const body=JSON.parse(raw)
+    if(performanceFixture&&raw.includes('SPI_PERF_STREAM')){await performanceFixture.stream(req,res,body,performanceMetrics);return}
     if(req.url?.endsWith('/responses')){
       namingRequests.push({model:body.model,reasoning:body.reasoning?.effort,maxTokens:body.max_output_tokens,tools:body.tools?.length||0})
       if(!raw.includes('SPI_SESSION_TITLE')||body.model==='fixture-reasoning-reject'||body.reasoning?.effort!=='low'||body.max_output_tokens<2048){
@@ -34,7 +37,7 @@ module.exports=async function(context){
   await new Promise(r=>server.listen(0,'127.0.0.1',r))
   const provider=path.join(artifacts,'provider.mjs')
   const recoveryFixture=process.argv.includes('--session-recovery')?"pi.registerCommand('fixture-exit',{description:'private recovery fixture',handler:async()=>{setTimeout(()=>process.exit(0),50)}});":''
-  fs.writeFileSync(provider,`export default function(pi){${recoveryFixture}pi.registerCommand('spi-title',{description:'isolated title fixture',handler:async args=>pi.setSessionName(args)});pi.registerProvider('spi-test',{api:'openai-completions',baseUrl:'http://127.0.0.1:${server.address().port}/v1',apiKey:'local-fixture',models:[{id:'fixture',name:'sPi deterministic test',reasoning:false,input:['text'],contextWindow:32768,maxTokens:1024,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}},...['fixture-reasoning','fixture-reasoning-reject'].map(id=>({id,name:id,api:'openai-responses',reasoning:true,input:['text'],contextWindow:32768,maxTokens:8192,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}))]})}`)
+  fs.writeFileSync(provider,`export default function(pi){${recoveryFixture}pi.registerCommand('spi-title',{description:'isolated title fixture',handler:async args=>pi.setSessionName(args)});pi.registerProvider('spi-test',{api:'openai-completions',baseUrl:'http://127.0.0.1:${server.address().port}/v1',apiKey:'local-fixture',models:[{id:'fixture',name:'sPi deterministic test',reasoning:false,input:['text'],contextWindow:${performanceFixture?262144:32768},maxTokens:${performanceFixture?65536:1024},cost:{input:0,output:0,cacheRead:0,cacheWrite:0}},...['fixture-reasoning','fixture-reasoning-reject'].map(id=>({id,name:id,api:'openai-responses',reasoning:true,input:['text'],contextWindow:32768,maxTokens:8192,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}))]})}`)
   const approvals=path.join(artifacts,'approval-fixture.mjs')
   fs.writeFileSync(approvals,`export default function(pi){let policy='ask';pi.registerCommand('fixture-policy',{description:'isolated Pi policy fixture',handler:async(args,ctx)=>{if(['ask','bypass','deny'].includes(args.trim()))policy=args.trim();ctx.ui.notify('SPI_POLICY:'+policy,'info')}});pi.on('tool_call',async(event,ctx)=>{
     const command=String(event.input.command||'');let title,options=['Allow','Allow always (this project)','Allow always (global)','Block'];
@@ -49,7 +52,13 @@ module.exports=async function(context){
   })}`)
   const pi=process.env.SPI_TEST_PI_PATH||execFileSync('which',['pi'],{encoding:'utf8'}).trim(),wrapper=path.join(artifacts,'test-pi'),agent=path.join(artifacts,'agent')
   fs.mkdirSync(agent,{recursive:true})
+  if(performanceFixture)fs.writeFileSync(path.join(agent,'settings.json'),JSON.stringify({compaction:{enabled:false}}))
   let compactionArgs=''
+  if(performanceFixture){
+    const fixture=path.join(artifacts,'performance-fixture.mjs')
+    fs.writeFileSync(fixture,performanceFixture.extension)
+    compactionArgs=' --extension '+sh(fixture)
+  }
   if(process.argv.includes('--context-usage')){
     fs.writeFileSync(path.join(agent,'settings.json'),JSON.stringify({compaction:{enabled:false,reserveTokens:512,keepRecentTokens:256}}))
     const fixture=path.join(artifacts,'compaction-fixture.mjs'),record=path.join(artifacts,'compactions.jsonl')
@@ -89,7 +98,7 @@ module.exports=async function(context){
   try{
     app=await launch(launchOptions)
     const suite=process.argv.includes('--app-updates')?'app-updates-smoke.cjs':process.argv.includes('--context-usage')?'context-usage-smoke.cjs':process.argv.includes('--question-navigation')?'user-message-navigation-smoke.cjs':process.argv.includes('--remote')?'remote-smoke.cjs':process.argv.includes('--session-actions')?'session-actions-smoke.cjs':process.argv.includes('--session-recovery')?'session-recovery-smoke.cjs':process.argv.includes('--session-health')?'session-health-smoke.cjs':process.argv.includes('--runtime-env')?'runtime-env-smoke.cjs':process.argv.includes('--terminal')?'terminal-smoke.cjs':process.argv.includes('--settings')?'settings-smoke.cjs':process.argv.includes('--extension-ui')?'extension-ui-smoke.cjs':process.argv.includes('--workspace-ui')?'workspace-ui-smoke.cjs':'yolo-smoke.cjs'
-    await require('./'+(process.argv.includes('--ansi-parser')?'ansi-parser-smoke.cjs':suite))({...context,app,hashes,before,launchOptions,namingRequests})
+    await require('./'+(performanceFixture?'render-performance-smoke.cjs':process.argv.includes('--ansi-parser')?'ansi-parser-smoke.cjs':suite))({...context,app,hashes,before,launchOptions,namingRequests,performanceMetrics})
     assert.deepEqual(hashes(),before);assert.deepEqual(errors,[])
   }catch(error){if(app&&!app.exited){try{fs.writeFileSync(path.join(artifacts,'gui-failure.json'),JSON.stringify(await app.eval('(async()=>{const list=await window.spi.agent.list();return{agentSnapshots:list.ok?await Promise.all(list.value.map(b=>window.spi.agent.snapshot({sessionId:b.sessionId,generation:b.generation}))):list,controls:[...document.querySelectorAll("[data-control]")].map(e=>({control:e.dataset.control,disabled:e.disabled})),events:window.__smokeEvents,body:document.body.innerText}})()')))}catch{}}throw error}
   finally{await stop(app);server.closeAllConnections();await new Promise(r=>server.close(r))}

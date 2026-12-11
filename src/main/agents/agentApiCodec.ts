@@ -72,7 +72,7 @@ const fieldBase = { id, label: str, required: bool, sensitive: optional(bool) }
 const choices = array(object({ id, label: str }))
 const field = variant('kind', { text: object({ ...fieldBase, kind: choice('text'), multiline: bool, defaultValue: optional(str), placeholder: optional(str), maxLength: optional(count) }),
   choice: object({ ...fieldBase, kind: choice('choice'), choices, defaultValue: optional(str) }), 'multi-choice': object({ ...fieldBase, kind: choice('multi-choice'), choices, defaultValue: optional(array(id)) }), confirm: object({ ...fieldBase, kind: choice('confirm'), defaultValue: optional(bool) }) })
-const interactionBase = { id, status: choice('pending', 'answered', 'cancelled', 'expired', 'failed'), title: str, fields: array(field), deadline: optional(num) }
+const interactionBase = { id, status: choice('pending', 'answered', 'cancelled', 'expired', 'failed'), title: str, fields: array(field), deadline: optional(num), toolCallId: optional(id) }
 const interaction = variant('kind', { feedback: object({ ...interactionBase, kind: choice('feedback') }), 'tool-approval': object({ ...interactionBase, kind: choice('tool-approval'), approval: object({ scope: id, toolName: optional(str), actionFieldId: id, actions: array(object({ id, label: str, effect: choice('allow-once', 'deny-once', 'persistent', 'unknown') })) }) }) })
 const queue = object({ version: count, paused: bool, items: array(object({ id, revision: positive, text: str, images: array(image), priority: bool, status: choice('pending', 'editing', 'dispatching', 'failed'), error: optional(choice('delivery-uncertain')) })) })
 const automation = object({ enabled: bool, available: bool, effective: bool, reason: optional(choice('unsupported', 'unknown-safety')) })
@@ -94,7 +94,7 @@ const change: Parser = value => {
   if (type === 'tool-output') return { type, operation: choice('append')(value.operation), toolCallId: id(value.toolCallId), blockId: id(value.blockId), text: str(value.text) }
   if (type === 'invalidated') return { type, reason: choice('history-changed')(value.reason) }
   if (type === 'diagnostic') return { type, code: id(value.code), category: choice('unsupported-event', 'malformed-event', 'transport')(value.category) }
-  if (type === 'interaction-result') return { type, result: object({ id, resolution: choice('manual', 'auto-allow-once', 'cancelled', 'expired', 'failed'), approvalScope: optional(str), toolName: optional(str) })(value.result) }
+  if (type === 'interaction-result') return { type, result: object({ id, resolution: choice('manual', 'auto-allow-once', 'cancelled', 'expired', 'failed'), approvalScope: optional(str), toolName: optional(str), toolCallId: optional(id) })(value.result) }
   return invalid()
 }
 const event = object({ agentBackendId: id, profileId: id, sessionId: id, generation: positive, revision: count, previousRevision: count, coalesced: optional(choice('tool-progress')), automation: optional(automation), synchronization: optional(synchronization), change })

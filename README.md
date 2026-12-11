@@ -4,7 +4,7 @@
 
 **sPi (Simple Pi Agent GUI)** is an Electron + React desktop client for your existing **Pi Coding Agent**. Each open session runs an independent Pi RPC process and reuses your Pi models, authentication, skills and extensions.
 
-> **0.4.1:** [Fix a chat freeze when tool output ends with an incomplete ANSI sequence](docs/releases/0.4.1.md). This patch keeps the [standard Agent workspace, state file and remote protocol v3 introduced in 0.4.0](docs/releases/0.4.0.md). Pi remains the only production backend. See the [current interface/permission/evidence audit](docs/history/m3-interface-audit.md), [configuration/migration](docs/configuration.md) and [technical verification](docs/history/m3-step8-verification.md).
+> **0.4.2:** [Smoother long streaming replies and approval prompts placed below their own tool executions](docs/releases/0.4.2.md). This patch keeps the [standard Agent workspace, state file and remote protocol v3 introduced in 0.4.0](docs/releases/0.4.0.md). Pi remains the only production backend. See the [current interface/permission/evidence audit](docs/history/m3-interface-audit.md), [configuration/migration](docs/configuration.md) and [technical verification](docs/history/m3-step8-verification.md).
 
 ## Features
 

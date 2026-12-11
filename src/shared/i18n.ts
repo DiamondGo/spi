@@ -133,7 +133,7 @@ const english: Record<string, string> = {
   '参数': 'Arguments', '输出（{count} 字符）': 'Output ({count} characters)', '未识别事件': 'Unrecognized event',
   '取消': 'Cancel', '已取消': 'Cancelled', '是': 'Yes', '否': 'No', '确定': 'OK', '(空)': '(Empty)', '复制': 'Copy', '已复制': 'Copied',
   '思考级别 → {level}': 'Thinking level → {level}', '上下文压缩开始（{reason}）': 'Context compaction started ({reason})',
-  '上下文压缩结束': 'Context compaction finished', '自动重试 {attempt}/{max}：{message}': 'Retry {attempt}/{max}: {message}', '自动重试 {attempt}/{max}': 'Retry {attempt}/{max}', '自动重试中': 'Retrying', '通知': 'Notifications', '关闭通知': 'Dismiss notification', '另有 {count} 条已处理的询问': '{count} earlier handled requests',
+  '上下文压缩结束': 'Context compaction finished', '自动重试 {attempt}/{max}：{message}': 'Retry {attempt}/{max}: {message}', '自动重试 {attempt}/{max}': 'Retry {attempt}/{max}', '自动重试中': 'Retrying', '通知': 'Notifications', '关闭通知': 'Dismiss notification', '另有 {count} 条已处理的询问': '{count} earlier handled requests', '未定位的已处理询问（{count}）': 'Handled requests without a transcript position ({count})',
   '会话「{name}」正在执行任务或无响应，暂时无法确认会话文件归属。请等它完成，或检查/恢复该会话后重试。': 'Session "{name}" is busy or not responding, so session file ownership cannot be confirmed yet. Wait for it to finish, or check/recover that session, then try again.',
   '另一个打开的会话正在执行任务或无响应，暂时无法确认会话文件归属。请等它完成，或检查/恢复该会话后重试。': 'Another open session is busy or not responding, so session file ownership cannot be confirmed yet. Wait for it to finish, or check/recover that session, then try again.',
   '重试成功': 'Retry succeeded', '重试失败：{message}': 'Retry failed: {message}', '队列中 {count} 条待发消息': '{count} queued messages',

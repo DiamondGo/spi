@@ -1,7 +1,7 @@
 import type { PiRecord } from '../../shared/types'
 import { AgentOperationError } from '../../shared/agent/types'
 import { InteractionManager, type InteractionDependencies } from '../agents/interactionManager'
-import { recognizeToolApproval } from '../agents/backends/pi/approvals'
+import { approvalDisplayKey, recognizeToolApproval } from '../agents/backends/pi/approvals'
 export { recognizeToolApproval, type ToolApproval } from '../agents/backends/pi/approvals'
 type Request = PiRecord & { id: string }
 type Payload = { value?: string; confirmed?: boolean; cancelled?: boolean }
@@ -43,7 +43,7 @@ export class ExtensionUi {
       resolved(id, request, result) {
         const compatible = approval(request)
         deps.publish(id, { type: 'spi_extension_ui_result', id: result.id, resolution: result.resolution === 'auto-allow-once' ? 'auto-allow' : result.resolution,
-          ...(compatible ? { adapter: compatible.adapter, tool: compatible.tool } : {}) })
+          ...(compatible ? { adapter: compatible.adapter, tool: compatible.tool, displayKey: approvalDisplayKey(request.title) } : {}) })
       }
     })
   }

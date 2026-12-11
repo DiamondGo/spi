@@ -56,6 +56,8 @@ import type {
 
 export type AgentSendMode = 'normal' | 'priority' | 'steer' | 'followUp'
 
+export type AgentInteractionAnchor = { kind: 'tool' | 'message'; id: string } | { kind: 'start' }
+
 export interface AgentTabUiState {
   draft: string
   draftRevision: number
@@ -76,6 +78,7 @@ export interface AgentTabUiState {
   healthError?: AgentLocalizedError
   syncError?: AgentLocalizedError
   interactionResolutions: Record<string, AgentInteractionResolution>
+  interactionAnchors: Record<string, AgentInteractionAnchor>
   models: readonly AgentModelDescriptor[]
   modelsLoading: boolean
   commands: readonly AgentCommandDescriptor[]
@@ -183,6 +186,7 @@ function defaultUiState(): AgentTabUiState {
     acknowledgingConsent: false,
     needsUnprotectedConfirmation: false,
     interactionResolutions: {},
+    interactionAnchors: {},
     models: [],
     modelsLoading: false,
     commands: [],
@@ -197,17 +201,30 @@ function detachedReference(tab: AgentTabState): AgentPersistentReference | undef
   return reference ? structuredClone(reference) : undefined
 }
 
-/** YOLO settles one interaction per tool call; only recent outcomes are worth showing or keeping. */
+// Linked audit lives as long as its transcript item. Only unplaced/start-of-chat
+// outcomes need a separate cap; never discard the first of 100 visible executions.
 const MAX_SETTLED_RESOLUTIONS = 50
-function capResolutions(resolutions: Record<string, AgentInteractionResolution>, pending: readonly { id: string }[]): Record<string, AgentInteractionResolution> {
-  const ids = Object.keys(resolutions)
-  if (ids.length <= MAX_SETTLED_RESOLUTIONS) return resolutions
-  const live = new Set(pending.map(item => item.id)), settled = ids.filter(id => !live.has(id))
-  const dropped = new Set(settled.slice(0, Math.max(0, settled.length - MAX_SETTLED_RESOLUTIONS)))
+function capResolutions(resolutions: Record<string, AgentInteractionResolution>, pending: readonly { id: string }[], anchors: Record<string, AgentInteractionAnchor>): Record<string, AgentInteractionResolution> {
+  const live = new Set(pending.map(item => item.id))
+  const unplaced = Object.keys(resolutions).filter(id => !live.has(id) && (!anchors[id] || anchors[id].kind === 'start'))
+  const dropped = new Set(unplaced.slice(0, Math.max(0, unplaced.length - MAX_SETTLED_RESOLUTIONS)))
   return dropped.size ? Object.fromEntries(Object.entries(resolutions).filter(([id]) => !dropped.has(id))) : resolutions
 }
 
+function anchorInteractions(ui: AgentTabUiState, snapshot: AgentSessionSnapshot, items: readonly { id: string; toolCallId?: string }[]): AgentTabUiState {
+  let anchors = ui.interactionAnchors
+  for (const item of items) {
+    const previous = Object.hasOwn(anchors, item.id) ? anchors[item.id] : undefined
+    if (previous && (!item.toolCallId || previous.kind === 'tool')) continue
+    const last = snapshot.messages.at(-1)
+    const anchor: AgentInteractionAnchor = item.toolCallId ? { kind: 'tool', id: item.toolCallId } : last ? { kind: 'message', id: last.id } : { kind: 'start' }
+    anchors = { ...anchors, [item.id]: anchor }
+  }
+  return anchors === ui.interactionAnchors ? ui : { ...ui, interactionAnchors: anchors }
+}
+
 function pruneDisplayCaches(ui: AgentTabUiState, snapshot: AgentSessionSnapshot, previous?: AgentSessionSnapshot | null): AgentTabUiState {
+  ui = anchorInteractions(ui, snapshot, snapshot.interactions)
   if (previous && previous.messages === snapshot.messages && previous.tools === snapshot.tools && previous.interactions === snapshot.interactions) return ui
   const validBlocks = new Set<string>()
   const validInteractions = new Set<string>(snapshot.interactions.map(item => item.id))
@@ -215,6 +232,7 @@ function pruneDisplayCaches(ui: AgentTabUiState, snapshot: AgentSessionSnapshot,
     for (const block of message.blocks) validBlocks.add(block.id)
   }
   const validTools = new Set<string>(snapshot.tools.map(tool => tool.id))
+  const validMessages = new Set(snapshot.messages.map(message => message.id))
 
   let changed = false
   const collapsedThinking: Record<string, boolean> = {}
@@ -229,13 +247,19 @@ function pruneDisplayCaches(ui: AgentTabUiState, snapshot: AgentSessionSnapshot,
   }
   const interactionResolutions: Record<string, AgentInteractionResolution> = {}
   for (const [id, value] of Object.entries(ui.interactionResolutions)) {
-    if (validInteractions.has(id) || snapshot.messages.length > 0) {
+    const anchor = ui.interactionAnchors[id]
+    if (validInteractions.has(id) || (anchor?.kind === 'tool' ? validTools.has(anchor.id) : anchor?.kind === 'message' ? validMessages.has(anchor.id) : snapshot.messages.length > 0)) {
       interactionResolutions[id] = value
     } else {
       changed = true
     }
   }
-  return changed ? { ...ui, collapsedThinking, expandedTools, interactionResolutions } : ui
+  const interactionAnchors = Object.fromEntries(Object.entries(ui.interactionAnchors).filter(([id]) => {
+    if (validInteractions.has(id) || Object.hasOwn(interactionResolutions, id)) return true
+    changed = true
+    return false
+  }))
+  return changed ? { ...ui, collapsedThinking, expandedTools, interactionResolutions, interactionAnchors } : ui
 }
 
 /** A partial scoped operation may be requested; host validates its exact verified scope at the final boundary. */
@@ -266,6 +290,34 @@ function parseCompactCommand(draft: string): { isCompact: boolean; instructions?
   return { isCompact: true, instructions: match[1]?.trim() || undefined }
 }
 
+// Only presentation progress may wait. Boundaries, controls and safety companions
+// must notify immediately, even when content is already waiting for a flush.
+function isStreamingProgress(event: AgentSessionEvent, previous: AgentSessionSnapshot | null): boolean {
+  if (!previous || previous.synchronization.status !== 'ready') return false
+  const automation = event.automation
+  if (automation && (['enabled', 'available', 'effective', 'reason'] as const).some(key => automation[key] !== previous.automation[key])) return false
+  const change = event.change
+  if (change.type === 'block') {
+    const message = previous.messages.find(item => item.id === change.messageId)
+    if (!message || message.complete) return false
+    const id = change.operation === 'append' ? change.blockId : change.block.id
+    const index = message.blocks.findIndex(item => item.id === id)
+    const block = message.blocks[index]
+    if (!block || block.kind === 'image' || block.complete) return false
+    if (change.operation === 'append') return block.kind === 'text' || block.kind === 'thinking'
+    if (change.index !== undefined && change.index !== index) return false
+    if (change.block.kind === 'image' || change.block.complete || change.block.kind !== block.kind) return false
+    return change.block.kind !== 'tool-call' || block.kind === 'tool-call' && change.block.toolCallId === block.toolCallId && change.block.name === block.name
+  }
+  if (change.type === 'tool') {
+    return change.tool.status === 'running' && previous.tools.some(tool => tool.id === change.tool.id && tool.status === 'running')
+  }
+  if (change.type === 'tool-output') {
+    return previous.tools.some(tool => tool.id === change.toolCallId && tool.status === 'running' && tool.output.some(block => block.id === change.blockId))
+  }
+  return false
+}
+
 const EMPTY_TERMINAL_STATE: AgentTerminalState = {
   terminals: {},
   opening: {},
@@ -276,6 +328,7 @@ export class AgentStore {
   private state: AgentStoreState
   private _terminalController?: AgentTerminalController
   private readonly listeners = new Set<() => void>()
+  private progressNotification: ReturnType<typeof setTimeout> | null = null
   private readonly replicas = new Map<string, AgentSessionReplica>()
   private readonly nonces = new Map<
     string,
@@ -357,26 +410,40 @@ export class AgentStore {
     }
   }
 
+  private cancelProgressNotification(): void {
+    if (this.progressNotification !== null) clearTimeout(this.progressNotification)
+    this.progressNotification = null
+  }
+
   private emit(): void {
+    this.cancelProgressNotification()
     for (const listener of [...this.listeners]) listener()
   }
 
-  private setState(updater: (prev: AgentStoreState) => AgentStoreState): void {
+  private setState(updater: (prev: AgentStoreState) => AgentStoreState, progress = false): void {
     const next = updater(this.state)
     if (next !== this.state) {
+      // Reads and subsequent operations see every revision immediately. Only
+      // React's notification is coalesced; never buffer/drop/replay an event.
       this.state = next
-      this.emit()
+      if (!progress) this.emit()
+      else if (this.progressNotification === null) {
+        this.progressNotification = setTimeout(() => {
+          this.progressNotification = null
+          this.emit()
+        }, 50)
+      }
     }
   }
 
-  private patchTab(tabKey: string, updater: (tab: AgentTabState) => AgentTabState): void {
+  private patchTab(tabKey: string, updater: (tab: AgentTabState) => AgentTabState, progress = false): void {
     this.setState(prev => {
       const current = prev.tabs[tabKey]
       if (!current) return prev
       const updated = updater(current)
       if (updated === current) return prev
       return { ...prev, tabs: { ...prev.tabs, [tabKey]: updated } }
-    })
+    }, progress)
   }
 
   private ensureMounted(): number {
@@ -440,6 +507,7 @@ export class AgentStore {
     if (this.disposed && !this.active) return
     this.disposed = true
     this.active = false
+    this.cancelProgressNotification()
     if (this.state.host.kind === 'remote' && this.ports.getRemoteWindow) {
       this.remoteResolved = false
       this.state = { ...this.state, remoteWindow: null, connected: false, readOnly: true }
@@ -1626,6 +1694,7 @@ export class AgentStore {
           ...nextResolutions,
           [i.id]: {
             id: i.id,
+            ...(i.toolCallId ? { toolCallId: i.toolCallId } : {}),
             resolution:
               i.status === 'answered'
                 ? 'manual'
@@ -1638,7 +1707,9 @@ export class AgentStore {
         }
       }
     }
-    nextResolutions = capResolutions(nextResolutions, snap?.interactions ?? [])
+    const observed = event.change.type === 'interaction-result' ? [event.change.result] : event.change.type === 'interaction' ? [event.change.interaction] : []
+    const anchoredUi = snap ? anchorInteractions(tab.ui, snap, observed) : tab.ui
+    nextResolutions = capResolutions(nextResolutions, snap?.interactions ?? [], anchoredUi.interactionAnchors)
 
     let diagnosticError = tab.ui.operationError
     if (event.change.type === 'diagnostic') {
@@ -1685,6 +1756,7 @@ export class AgentStore {
       const updatedUiBase: AgentTabUiState = {
         ...current.ui,
         interactionResolutions: nextResolutions,
+        interactionAnchors: anchoredUi.interactionAnchors,
         operationError: diagnosticError,
       }
       const updatedUi = snap ? pruneDisplayCaches(updatedUiBase, snap, current.snapshot) : updatedUiBase
@@ -1712,7 +1784,7 @@ export class AgentStore {
         healthMode: nextHealthMode,
         ui: updatedUi,
       }
-    })
+    }, sync.status === 'ready' && tab.synchronization.status === 'ready' && isStreamingProgress(event, tab.snapshot))
 
     if (
       event.change.type === 'message' ||

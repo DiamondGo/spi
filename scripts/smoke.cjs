@@ -8,7 +8,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
-const usesGuiFixture = ['--ansi-parser','--app-updates','--yolo','--settings','--terminal','--extension-ui','--workspace-ui','--runtime-env','--session-health','--session-recovery','--session-actions','--remote','--question-navigation','--context-usage'].some(flag => process.argv.includes(flag))
+const usesGuiFixture = ['--render-performance','--ansi-parser','--app-updates','--yolo','--settings','--terminal','--extension-ui','--workspace-ui','--runtime-env','--session-health','--session-recovery','--session-actions','--remote','--question-navigation','--context-usage'].some(flag => process.argv.includes(flag))
 const repo = path.resolve(__dirname, '..')
 // Keep expected paths canonical on macOS, where /var aliases /private/var.
 const artifacts = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'spi-smoke-')))
@@ -117,7 +117,7 @@ async function launch(options = {}) {
   // Source-only navigation tests must not claim a real macOS Keychain item under
   // Electron's signature before the differently signed installed app accesses it.
   // Packaged builds ignore this override and retain their real credential-store checks.
-  if (process.argv.includes('--remote') || process.argv.includes('--question-navigation') || process.argv.includes('--context-usage') || process.argv.includes('--ansi-parser')) env.SPI_TEST_REMOTE = process.argv.includes('--live') ? 'devtunnels' : 'loopback'
+  if (process.argv.includes('--render-performance') || process.argv.includes('--remote') || process.argv.includes('--question-navigation') || process.argv.includes('--context-usage') || process.argv.includes('--ansi-parser')) env.SPI_TEST_REMOTE = process.argv.includes('--live') ? 'devtunnels' : 'loopback'
   if (process.argv.includes('--live')) env.GH_CONFIG_DIR = process.env.GH_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'gh')
   if (usesGuiFixture) {
     env.PI_CODING_AGENT_DIR = path.join(artifacts, 'agent')

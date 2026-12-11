@@ -3,6 +3,7 @@ import type { AgentBackendChange } from '../../../../shared/agent/events'
 import { AgentOperationError, type AgentBackendState } from '../../../../shared/agent/types'
 import type { AgentMessage, AgentMessageBlock, AgentToolCall } from '../../../../shared/agent/messages'
 import type { AgentInteraction, AgentInteractionResolution } from '../../../../shared/agent/interactions'
+import { approvalDisplayKey } from './approvals'
 import { PI_APPROVAL_SCOPE } from './capabilities'
 import { piFileChanges, piInteraction, piMessage, piModel, piNativeQueue, piState, piToolOutput, record, stableId, text } from './conversion'
 
@@ -64,6 +65,19 @@ export class PiProjection {
     const tool: AgentToolCall = { id, messageId: parent, blockId, name, input, status: 'pending', output: [], fileChanges: [] }
     this.save({ id: parent, role: 'system', complete: true, blocks: [{ id: blockId, messageId: parent, kind: 'tool-call', toolCallId: id, name, inputText: JSON.stringify(input ?? {}), complete: true }] }, emit)
     this.tools.set(id, tool); return tool
+  }
+  /** Display association only. Never pick the last/name-only call in a parallel batch. */
+  private interactionTool(title: unknown, displayKey?: unknown): string | undefined {
+    const active = [...this.inFlightTools].map(id => this.tools.get(id)).filter((tool): tool is AgentToolCall => tool?.status === 'running')
+    if (active.length === 1) return active[0].id
+    if (typeof title !== 'string' && typeof displayKey !== 'string') return undefined
+    const matchesTitle = (candidate: string) => title === candidate || typeof displayKey === 'string' && approvalDisplayKey(candidate) === displayKey
+    const matches = active.filter(tool => {
+      const input = record(tool.input)
+      if (tool.name === 'bash' && typeof input.command === 'string') return matchesTitle(`Allow bash? "${input.command}"`) || matchesTitle('Allow bash? ' + JSON.stringify(input.command))
+      return typeof input.path === 'string' && matchesTitle(`Allow ${tool.name} on ${input.path}?`)
+    })
+    return matches.length === 1 ? matches[0].id : undefined
   }
   resetContext(): void {
     this.messages.clear(); this.tools.clear(); this.interactions.clear(); this.active.clear(); this.nativeKeys.clear(); this.inFlightTools.clear(); this.occurrences.clear()
@@ -222,6 +236,8 @@ export class PiProjection {
       if (['setStatus', 'setWidget', 'setTitle', 'set_editor_text'].includes(method)) return
       const interaction = piInteraction(event)
       if (interaction) {
+        const toolCallId = this.interactionTool(event.title)
+        if (toolCallId) interaction.toolCallId = toolCallId
         this.interactions.set(interaction.id, interaction); this.publish({ type: 'interaction', operation: 'replace', interaction })
         if (this.state.execution !== 'stopping') this.state.execution = interaction.kind === 'tool-approval' ? 'waiting-approval' : 'waiting-feedback'
         this.emitState()
@@ -234,7 +250,9 @@ export class PiProjection {
       if (!id || !['manual', 'auto-allow', 'cancelled', 'expired', 'failed'].includes(text(event.resolution)) || !interaction && !compatible) return
       const status = event.resolution === 'expired' ? 'expired' as const : event.resolution === 'cancelled' ? 'cancelled' as const : event.resolution === 'failed' ? 'failed' as const : 'answered' as const
       const approval = interaction?.kind === 'tool-approval' ? interaction.approval : compatible ? { scope: PI_APPROVAL_SCOPE, toolName: text(event.tool) } : undefined
+      const toolCallId = interaction?.toolCallId ?? this.interactionTool(undefined, event.displayKey)
       const result: AgentInteractionResolution = {
+        ...(toolCallId ? { toolCallId } : {}),
         id, resolution: event.resolution === 'auto-allow' && approval ? 'auto-allow-once' : status === 'answered' ? 'manual' : status,
         ...(approval ? { approvalScope: approval.scope, ...(approval.toolName ? { toolName: approval.toolName } : {}) } : {})
       }

@@ -1,3 +1,12 @@
+.tool-card > .agent-inline-interactions > .dialog-card.answered {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+}
+
+.agent-unplaced-results {
+  margin-bottom: 12px;
+}
+
 .agent-bootstrap-gate {
   display: flex;
   flex: 1;

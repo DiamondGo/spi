@@ -1,4 +1,9 @@
+import { createHash } from 'node:crypto'
 import type { PiRecord } from '../../../../shared/types'
+/** Private display correlation only: never publish the raw approval title in an audit. */
+export function approvalDisplayKey(title: unknown): string | undefined {
+  return typeof title === 'string' && title.length <= 1024 * 1024 ? createHash('sha256').update(title).digest('hex') : undefined
+}
 export interface ToolApproval { adapter: 'permission-modes'; tool: string }
 const commonOptions = ['Allow', 'Allow always (this project)', 'Allow always (global)', 'Block']
 const writeOptions = [...commonOptions.slice(0, 3), 'Allow all (enable bypass)', 'Block']

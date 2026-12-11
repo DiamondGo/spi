@@ -479,6 +479,21 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       store.dispose()
     })
 
+    await check('long inline Markdown stays flat, complete and escaped without recursive stack overflow', async () => {
+      const repeats = 10000
+      const text = 'prefix <unsafe> **bold** and `code` '.repeat(repeats) + 'tail & unmatched ** `'
+      const { store, key } = await seedStoreWithTab(AgentStore, makePorts(), {
+        messages: [{ id: 'long', role: 'assistant', complete: false, blocks: [{ id: 'long-text', messageId: 'long', kind: 'text', text, complete: false }] }],
+      })
+      try {
+        const html = renderToStaticMarkup(React.createElement(AgentI18nProvider, { language: 'en' }, React.createElement(AgentChatView, { tab: store.getState().tabs[key], store, readOnly: false })))
+        assert.equal((html.match(/<strong>bold<\/strong>/g) || []).length, repeats)
+        assert.equal((html.match(/<code class="inline-code">code<\/code>/g) || []).length, repeats)
+        assert.equal((html.match(/&lt;unsafe&gt;/g) || []).length, repeats)
+        assert.ok(html.includes('tail &amp; unmatched ** `'))
+      } finally { store.dispose() }
+    })
+
     await check('completed interaction audit survives an empty pending snapshot without resurrecting answers or controls', async () => {
       const { store, key } = await seedStoreWithTab(AgentStore, makePorts(), { interactions: [], messages: [] })
       const tab = store.getState().tabs[key]
@@ -624,7 +639,7 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       store.dispose()
     })
 
-    await check('only the latest notifications are shown and can be dismissed; older settled results are collapsed, not dropped', async () => {
+    await check('notifications remain bounded; unpositioned legacy results are grouped before, never after, the transcript', async () => {
       const ports = makePorts({ backends: [{ agentBackendId: 'fixture-memory', label: 'Fixture', profiles: [{ id: 'test-profile', label: 'Default' }], capabilities: makeCapabilities(), availability: { status: 'available' } }] })
       const notifications = Array.from({ length: 6 }, (_, i) => ({ id: 'note-' + i, level: 'info', message: 'Extension note ' + i }))
       const { store, key } = await seedStoreWithTab(AgentStore, ports, { notifications, messages: [{ id: 'm1', role: 'user', complete: true, blocks: [{ id: 'b1', messageId: 'm1', kind: 'text', text: 'hi', complete: true }] }] })
@@ -632,9 +647,31 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       const html = renderToStaticMarkup(React.createElement(AgentChatView, { tab: store.getState().tabs[key], store, readOnly: false }))
       assert.equal((html.match(/data-notification-level=/g) ?? []).length, 3); assert.ok(html.includes('Extension note 5') && !html.includes('Extension note 2'))
       assert.equal((html.match(/data-action="dismiss-notification"/g) ?? []).length, 3)
-      assert.equal((html.match(/data-auto-approved="true"/g) ?? []).length, 5, 'older results are collapsed, not dropped')
-      assert.ok(html.includes('data-older-results="2"')); assert.ok(html.includes('2 earlier handled requests'))
+      assert.equal((html.match(/data-auto-approved="true"/g) ?? []).length, 5)
+      assert.ok(html.includes('data-unplaced-results="5"'))
+      assert.ok(html.indexOf('data-unplaced-results') < html.indexOf('data-user-message'))
+      assert.ok(!html.includes('data-older-results'))
       store.dispose()
+    })
+
+    await check('approval results and pending forms render below their own tool, never in a bottom audit pile', async () => {
+      const tools = Array.from({ length: 5 }, (_, i) => ({ id: 'tool-' + i, messageId: 'm-' + i, blockId: 'call-' + i, name: 'bash', input: { command: 'command-' + i }, status: 'succeeded', output: [{ id: 'out-' + i, toolCallId: 'tool-' + i, kind: 'text', text: 'OUTPUT_' + i }], fileChanges: [] }))
+      const messages = tools.map((tool, i) => ({ id: tool.messageId, role: 'assistant', complete: true, blocks: [{ id: tool.blockId, messageId: tool.messageId, kind: 'tool-call', toolCallId: tool.id, name: 'bash', inputText: '{}', complete: true }, { id: 'after-' + i, messageId: tool.messageId, kind: 'text', text: 'AFTER_TOOL_' + i, complete: true }] }))
+      const pending = { id: 'pending-tool', toolCallId: 'tool-4', kind: 'feedback', title: 'Still needs an answer', status: 'pending', fields: [{ id: 'ok', kind: 'confirm', label: 'Confirm', required: true }] }
+      const { store, key } = await seedStoreWithTab(AgentStore, makePorts(), { messages, tools, interactions: [pending] })
+      store.patchTab(key, tab => ({ ...tab, ui: { ...tab.ui, interactionResolutions: Object.fromEntries(tools.map((tool, i) => ['result-' + i, { id: 'result-' + i, toolCallId: tool.id, toolName: 'bash', resolution: i % 2 ? 'manual' : 'auto-allow-once' }])) } }))
+      try {
+        const html = renderToStaticMarkup(React.createElement(AgentI18nProvider, { language: 'en' }, React.createElement(AgentChatView, { tab: store.getState().tabs[key], store, readOnly: false })))
+        for (let i = 0; i < tools.length; i++) {
+          const at = html.indexOf('data-interaction-id="result-' + i + '"')
+          assert.ok(at > html.indexOf('OUTPUT_' + i) && at < html.indexOf('AFTER_TOOL_' + i), 'result must be under its matching execution, even for repeated bash calls')
+          assert.equal(html.split('data-interaction-id="result-' + i + '"').length - 1, 1)
+        }
+        assert.ok(html.indexOf('Still needs an answer') > html.indexOf('OUTPUT_4') && html.indexOf('Still needs an answer') < html.indexOf('AFTER_TOOL_4'))
+        assert.ok(!html.includes('data-older-results') && !html.includes('data-unplaced-results'))
+        const viewer = renderToStaticMarkup(React.createElement(AgentChatView, { tab: store.getState().tabs[key], store, readOnly: true }))
+        assert.ok(viewer.includes('Still needs an answer') && viewer.includes('disabled=""'))
+      } finally { store.dispose() }
     })
 
     await check('title bar status shows native auto-retry progress instead of a plain running state', async () => {

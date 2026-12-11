@@ -107,6 +107,8 @@ jobs:
       - name: Context usage and compaction GUI regression (macOS)
         if: runner.os == 'macOS'
         run: npm run test:context-usage-smoke
+      - name: Inline pending and handled approval placement, safety and narrow viewport regression
+        run: npm run test:extension-ui-smoke
       - name: In-window recovery confirmation, retry and health-state cleanup (all native platforms)
         run: npm run test:session-recovery-smoke
       - name: Pending outbox minimization, navigation hit-testing and draft retention GUI regression

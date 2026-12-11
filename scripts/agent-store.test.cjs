@@ -1499,6 +1499,163 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       store.dispose()
     })
 
+    await check('stream progress updates state immediately, preserves identities and notifies once per fixed 50ms window', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/work' })
+      await tick()
+      const session = h.sessionsById.get(tab.sessionId)
+      session.replaceMessage({ id: 'old', role: 'assistant', complete: true, blocks: [{ id: 'old-text', messageId: 'old', kind: 'text', text: 'unchanged', complete: true }] })
+      session.replaceMessage({ id: 'stream', role: 'assistant', complete: false, blocks: [{ id: 'text', messageId: 'stream', kind: 'text', text: '', complete: false }] })
+      const read = () => store.getState().tabs[tab.key]
+      const retained = read().snapshot.messages[0]
+      const { mock } = require('node:test')
+      const notifications = []
+      const off = store.subscribe(() => notifications.push(read().snapshot.messages[1].blocks[0].text))
+      mock.timers.enable({ apis: ['setTimeout'] })
+      try {
+        for (let i = 0; i < 100; i++) session.appendText('stream', 'text', 'x')
+        assert.equal(read().snapshot.messages[1].blocks[0].text, 'x'.repeat(100))
+        assert.strictEqual(read().snapshot.messages[0], retained)
+        assert.equal(notifications.length, 0)
+        mock.timers.tick(49)
+        session.appendText('stream', 'text', 'y')
+        mock.timers.tick(1)
+        assert.deepEqual(notifications, ['x'.repeat(100) + 'y'], 'later progress must not reset the deadline')
+        session.replaceBlock('stream', { id: 'text', messageId: 'stream', kind: 'text', text: 'replacement', complete: false })
+        assert.equal(read().snapshot.messages[1].blocks[0].text, 'replacement')
+        assert.equal(notifications.length, 1)
+        mock.timers.tick(50)
+        assert.equal(notifications.length, 2)
+        session.appendText('stream', 'text', ' draft')
+        store.setDraft(tab.key, '中文组字')
+        assert.equal(read().ui.draft, '中文组字')
+        assert.equal(notifications.length, 3, 'controlled input and queued content notify synchronously')
+        mock.timers.tick(100)
+        assert.equal(notifications.length, 3, 'input flush cancels stale progress timer')
+        session.appendText('stream', 'text', ' final')
+        session.replaceBlock('stream', { id: 'text', messageId: 'stream', kind: 'text', text: 'complete', complete: true })
+        assert.equal(notifications.at(-1), 'complete', 'completion is immediate')
+        mock.timers.tick(100)
+        assert.equal(notifications.length, 4)
+      } finally { off(); store.dispose(); mock.timers.reset() }
+    })
+
+    await check('progress never delays interactions, safety companions, state errors or synchronization gaps', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/work' })
+      await tick()
+      const session = h.sessionsById.get(tab.sessionId)
+      session.replaceMessage({ id: 'stream', role: 'assistant', complete: false, blocks: [{ id: 'text', messageId: 'stream', kind: 'thinking', text: '', complete: false }] })
+      const { mock } = require('node:test')
+      let count = 0
+      const off = store.subscribe(() => count++)
+      mock.timers.enable({ apis: ['setTimeout'] })
+      try {
+        const expectImmediate = action => {
+          session.appendText('stream', 'text', 'x')
+          const before = count
+          action()
+          assert.ok(count > before)
+          const after = count
+          mock.timers.tick(50)
+          assert.equal(count, after, 'immediate update cancels pending progress')
+        }
+        expectImmediate(() => session.publishState())
+        const emit = h.emitter.emit
+        h.emitter.emit = function (name, ...args) {
+          if (name === 'event' && args[0].change.type === 'block') {
+            h.emitter.emit = emit
+            const automation = store.getState().tabs[tab.key].snapshot.automation
+            args[0] = { ...args[0], automation: { ...automation, effective: !automation.effective } }
+          }
+          return emit.call(this, name, ...args)
+        }
+        const beforeCompanion = count
+        session.appendText('stream', 'text', 'safety companion')
+        assert.ok(count > beforeCompanion, 'content with changed atomic automation must notify immediately')
+        expectImmediate(() => session.emit({ type: 'notification', notification: { id: 'warning', level: 'warning', message: 'warning' } }))
+        expectImmediate(() => session.emit({ type: 'interaction', operation: 'replace', interaction: { id: 'feedback', kind: 'feedback', status: 'pending', title: 'Confirm', fields: [{ id: 'confirm', kind: 'confirm', label: 'Confirm', required: true }] } }))
+        expectImmediate(() => session.emit({ type: 'diagnostic', code: 'test', category: 'transport' }))
+        expectImmediate(() => h.manager.observeAutomation('fixture-a', tab.sessionId, true))
+        session.appendText('stream', 'text', 'queued')
+        const before = count
+        const current = store.getState().tabs[tab.key].snapshot
+        h.emitter.emit('event', { agentBackendId: 'fixture-a', profileId: 'test-profile', sessionId: tab.sessionId, generation: current.generation, previousRevision: current.revision + 1, revision: current.revision + 2, change: { type: 'block', operation: 'append', messageId: 'stream', blockId: 'text', text: 'gap' } })
+        assert.ok(count > before)
+        assert.equal(store.getState().tabs[tab.key].synchronization.status, 'resync-required')
+      } finally { off(); store.dispose(); mock.timers.reset() }
+    })
+
+    await check('tool parameters/output coalesce across sessions; input and disposal flush or cancel presentation only', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const tabs = []
+      for (const cwd of ['/one', '/two']) {
+        const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd })
+        const session = h.sessionsById.get(tab.sessionId)
+        session.replaceMessage({ id: 'tool-message', role: 'assistant', complete: false, blocks: [{ id: 'call', messageId: 'tool-message', kind: 'tool-call', toolCallId: 'tool', name: 'bash', inputText: '', complete: false }] })
+        tabs.push({ tab, session })
+      }
+      await tick()
+      const { mock } = require('node:test')
+      let count = 0
+      const off = store.subscribe(() => count++)
+      mock.timers.enable({ apis: ['setTimeout'] })
+      try {
+        for (const { session } of tabs) session.replaceBlock('tool-message', { id: 'call', messageId: 'tool-message', kind: 'tool-call', toolCallId: 'tool', name: 'bash', inputText: '{"command":', complete: false })
+        assert.equal(count, 0)
+        mock.timers.tick(50)
+        assert.equal(count, 1)
+        const { tab, session } = tabs[0]
+        session.replaceTool({ id: 'tool', messageId: 'tool-message', blockId: 'call', name: 'bash', input: {}, status: 'running', output: [{ id: 'out', toolCallId: 'tool', kind: 'text', text: '' }], fileChanges: [] })
+        const baseline = count
+        session.replaceTool({ id: 'tool', messageId: 'tool-message', blockId: 'call', name: 'bash', input: {}, status: 'running', output: [{ id: 'out', toolCallId: 'tool', kind: 'text', text: 'progress ' }], fileChanges: [] })
+        assert.equal(count, baseline, 'running-to-running tool progress is deferred')
+        session.emit({ type: 'tool-output', operation: 'append', toolCallId: 'tool', blockId: 'out', text: 'latest' })
+        assert.equal(count, baseline)
+        assert.equal(store.getState().tabs[tab.key].snapshot.tools[0].output[0].text, 'progress latest')
+        store.setDraft(tabs[1].tab.key, 'other session')
+        assert.equal(count, baseline + 1)
+        session.emit({ type: 'tool-output', operation: 'append', toolCallId: 'tool', blockId: 'out', text: ' before dispose' })
+        store.dispose()
+        const disposed = count
+        mock.timers.tick(500)
+        assert.equal(count, disposed, 'disposed store has no deferred callback')
+        assert.ok(store.getState().tabs[tab.key].snapshot.tools[0].output[0].text.endsWith('before dispose'))
+      } finally { off(); store.dispose(); mock.timers.reset() }
+    })
+
+    await check('interaction anchors stay at their execution/message, retain over 50 visible audits, and prune with compacted content', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/work' })
+      const session = h.sessionsById.get(tab.sessionId)
+      const ui = () => store.getState().tabs[tab.key].ui
+      try {
+        for (let i = 0; i < 60; i++) {
+          session.replaceMessage({ id: 'm-' + i, role: 'assistant', complete: true, blocks: [{ id: 'b-' + i, messageId: 'm-' + i, kind: 'tool-call', toolCallId: 't-' + i, name: 'bash', inputText: '{}', complete: true }] })
+          session.emit({ type: 'interaction-result', result: { id: 'r-' + i, toolCallId: 't-' + i, toolName: 'bash', resolution: 'auto-allow-once' } })
+        }
+        assert.equal(Object.keys(ui().interactionResolutions).length, 60)
+        assert.deepEqual(ui().interactionAnchors['r-0'], { kind: 'tool', id: 't-0' })
+        session.emit({ type: 'interaction', operation: 'replace', interaction: { id: 'feedback-position', kind: 'feedback', title: 'Question', status: 'pending', fields: [] } })
+        assert.deepEqual(ui().interactionAnchors['feedback-position'], { kind: 'message', id: 'm-59' })
+        session.replaceMessage({ id: 'later', role: 'assistant', complete: true, blocks: [{ id: 'later-text', messageId: 'later', kind: 'text', text: 'later reply', complete: true }] })
+        session.emit({ type: 'interaction-result', result: { id: 'feedback-position', resolution: 'manual' } })
+        session.emit({ type: 'interaction', operation: 'replace', interaction: { id: 'feedback-position', kind: 'feedback', title: 'Question', status: 'answered', fields: [] } })
+        assert.deepEqual(ui().interactionAnchors['feedback-position'], { kind: 'message', id: 'm-59' }, 'answer cannot move below later prose')
+        session.emit({ type: 'history', operation: 'replace', messages: [{ id: 'summary', role: 'summary', complete: true, blocks: [{ id: 'summary-text', messageId: 'summary', kind: 'text', text: 'compacted', complete: true }] }], tools: [] })
+        assert.deepEqual(ui().interactionResolutions, {})
+        assert.deepEqual(ui().interactionAnchors, {})
+      } finally { store.dispose() }
+    })
+
     await check('display cache prunes deleted messages/tools and large history metadata stays lightweight', async () => {
       const h = createHostHarness()
       const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })

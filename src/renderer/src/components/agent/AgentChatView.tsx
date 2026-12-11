@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -41,10 +42,10 @@ import {
 } from './agentI18n'
 
 const SAFE_IMAGE_MIME = /^image\/(?:png|jpeg|jpg|gif|webp|bmp)$/i
-// The chat area must not be pushed away by a chatty extension or YOLO: older notifications stay in the
-// snapshot only, older settled results stay available inside a collapsed group.
+// Chatty extension notifications are bounded separately from execution-local approvals.
 const MAX_VISIBLE_NOTIFICATIONS = 3
-const MAX_VISIBLE_RESULTS = 3
+
+type TranscriptInteraction = { id: string; interaction?: AgentInteraction; resolution?: AgentInteractionResolution }
 
 function safeImageSrc(mimeType: string, data: string): string | null {
   if (!SAFE_IMAGE_MIME.test(mimeType) || !data) return null
@@ -86,8 +87,29 @@ export function AgentChatView({
   const [dismissedNotifications, setDismissedNotifications] = useState<ReadonlySet<string>>(() => new Set())
   useEffect(() => setDismissedNotifications(new Set()), [tab.key])
   const visibleNotifications = notifications.filter(note => !dismissedNotifications.has(note.id)).slice(-MAX_VISIBLE_NOTIFICATIONS)
-  const settledResults = Object.values(tab.ui.interactionResolutions).filter(result => !interactions.some(interaction => interaction.id === result.id))
-  const olderResults = settledResults.slice(0, -MAX_VISIBLE_RESULTS), recentResults = settledResults.slice(-MAX_VISIBLE_RESULTS)
+  const interactionRows = useMemo(() => {
+    const byTool = new Map<string, TranscriptInteraction[]>(), byMessage = new Map<string, TranscriptInteraction[]>()
+    const unplaced: TranscriptInteraction[] = []
+    const add = (row: TranscriptInteraction) => {
+      const anchor = tab.ui.interactionAnchors[row.id]
+      const toolId = anchor?.kind === 'tool' ? anchor.id : row.interaction?.toolCallId ?? row.resolution?.toolCallId
+      const map = toolId ? byTool : anchor?.kind === 'message' ? byMessage : null
+      const id = toolId ?? (anchor?.kind === 'message' ? anchor.id : '')
+      if (!map) unplaced.push(row)
+      else { const rows = map.get(id) ?? []; rows.push(row); map.set(id, rows) }
+    }
+    const pending = new Set(interactions.map(interaction => interaction.id))
+    for (const interaction of interactions) add({ id: interaction.id, interaction, resolution: tab.ui.interactionResolutions[interaction.id] })
+    for (const resolution of Object.values(tab.ui.interactionResolutions)) if (!pending.has(resolution.id)) add({ id: resolution.id, resolution })
+    return { byTool, byMessage, unplaced }
+  }, [interactions, tab.ui.interactionResolutions, tab.ui.interactionAnchors])
+  const visibleMessageIds = new Set(messages.map(message => message.id)), visibleToolIds = new Set(tools.map(tool => tool.id))
+  const unplacedRows = [...interactionRows.unplaced,
+    ...[...interactionRows.byTool].filter(([id]) => !visibleToolIds.has(id)).flatMap(([, rows]) => rows),
+    ...[...interactionRows.byMessage].filter(([id]) => !visibleMessageIds.has(id)).flatMap(([, rows]) => rows)]
+  const unplacedPending = unplacedRows.filter(row => row.interaction && !row.resolution)
+  const unplacedResults = unplacedRows.filter(row => !row.interaction || row.resolution)
+  const interactionReadOnly = readOnly || tab.healthMode !== 'active'
   const nativeQueue = snapshot?.state.nativeQueue
   const queue = snapshot?.queue
 
@@ -115,9 +137,14 @@ export function AgentChatView({
   )
 
   const transcriptNodes = useMemo(() => <>
-    {messages.map(message => <AgentMessageView key={message.id} message={message} toolsById={toolsById} tabKey={tab.key} collapsedThinking={tab.ui.collapsedThinking} expandedTools={tab.ui.expandedTools} store={store} />)}
-    {standaloneTools.map(tool => <AgentToolCard key={tool.id} tool={tool} expanded={tab.ui.expandedTools[tool.id]} onToggle={open => store.setToolExpanded(tab.key, tool.id, open)} />)}
-  </>, [messages, toolsById, standaloneTools, tab.key, tab.ui.collapsedThinking, tab.ui.expandedTools, store])
+    {messages.map(message => <Fragment key={message.id}>
+      <AgentMessageView message={message} toolsById={toolsById} tabKey={tab.key} collapsedThinking={tab.ui.collapsedThinking} expandedTools={tab.ui.expandedTools} store={store} interactionsByTool={interactionRows.byTool} readOnly={interactionReadOnly} />
+      <TranscriptInteractionRows rows={interactionRows.byMessage.get(message.id)} tabKey={tab.key} store={store} readOnly={interactionReadOnly} />
+    </Fragment>)}
+    {standaloneTools.map(tool => <AgentToolCard key={tool.id} tool={tool} expanded={tab.ui.expandedTools[tool.id]} onToggle={open => store.setToolExpanded(tab.key, tool.id, open)}>
+      <TranscriptInteractionRows rows={interactionRows.byTool.get(tool.id)} tabKey={tab.key} store={store} readOnly={interactionReadOnly} />
+    </AgentToolCard>)}
+  </>, [messages, toolsById, standaloneTools, tab.key, tab.ui.collapsedThinking, tab.ui.expandedTools, store, interactionRows, interactionReadOnly])
 
   const geometry = useCallback(() => {
     const el = scrollRef.current
@@ -255,23 +282,12 @@ export function AgentChatView({
             </div>
           ) : (
             <>
+              <TranscriptInteractionRows rows={unplacedPending} tabKey={tab.key} store={store} readOnly={interactionReadOnly} />
+              {unplacedResults.length > 0 && <details className="agent-unplaced-results" data-unplaced-results={unplacedResults.length}>
+                <summary>{t('未定位的已处理询问（{count}）', { count: unplacedResults.length })}</summary>
+                <TranscriptInteractionRows rows={unplacedResults} tabKey={tab.key} store={store} readOnly={interactionReadOnly} />
+              </details>}
               {transcriptNodes}
-              {interactions.map(interaction => (
-                <AgentInteractionCard
-                  key={interaction.id}
-                  interaction={interaction}
-                  resolution={tab.ui.interactionResolutions[interaction.id]}
-                  readOnly={readOnly || tab.healthMode !== 'active'}
-                  onAnswer={answer => store.answerInteraction(tab.key, interaction.id, answer)}
-                />
-              ))}
-              {olderResults.length > 0 && (
-                <details className="agent-older-results" data-older-results={olderResults.length}>
-                  <summary>{t('另有 {count} 条已处理的询问', { count: olderResults.length })}</summary>
-                  {olderResults.map(result => <AgentInteractionResultCard key={result.id} result={result} />)}
-                </details>
-              )}
-              {recentResults.map(result => <AgentInteractionResultCard key={result.id} result={result} />)}
             </>
           )}
         </div>
@@ -344,9 +360,18 @@ export function AgentChatView({
   )
 }
 
+function TranscriptInteractionRows({ rows, tabKey, store, readOnly }: { rows?: readonly TranscriptInteraction[]; tabKey: string; store: AgentStore; readOnly: boolean }): React.JSX.Element | null {
+  if (!rows?.length) return null
+  return <div className="agent-inline-interactions">{rows.map(row => row.interaction
+    ? <AgentInteractionCard key={row.id} interaction={row.interaction} resolution={row.resolution} readOnly={readOnly} onAnswer={answer => store.answerInteraction(tabKey, row.id, answer)} />
+    : row.resolution ? <AgentInteractionResultCard key={row.id} result={row.resolution} /> : null)}</div>
+}
+
 interface AgentMessageViewProps {
   message: AgentMessage
   toolsById: Map<string, AgentToolCall>
+  interactionsByTool: Map<string, TranscriptInteraction[]>
+  readOnly: boolean
   tabKey: string
   collapsedThinking: Record<string, boolean>
   expandedTools: Record<string, boolean>
@@ -359,12 +384,15 @@ const AgentMessageView = memo(AgentMessageContent, (previous, next) =>
   previous.store === next.store &&
   previous.collapsedThinking === next.collapsedThinking &&
   previous.expandedTools === next.expandedTools &&
-  next.message.blocks.every(block => block.kind !== 'tool-call' || previous.toolsById.get(block.toolCallId) === next.toolsById.get(block.toolCallId))
+  previous.readOnly === next.readOnly &&
+  next.message.blocks.every(block => block.kind !== 'tool-call' || previous.toolsById.get(block.toolCallId) === next.toolsById.get(block.toolCallId) && previous.interactionsByTool.get(block.toolCallId) === next.interactionsByTool.get(block.toolCallId))
 )
 
 function AgentMessageContent({
   message,
   toolsById,
+  interactionsByTool,
+  readOnly,
   tabKey,
   collapsedThinking,
   expandedTools,
@@ -459,14 +487,19 @@ function AgentMessageContent({
               tool={linkedTool}
               expanded={expandedTools[linkedTool.id]}
               onToggle={open => store.setToolExpanded(tabKey, linkedTool.id, open)}
-            />
+            >
+              <TranscriptInteractionRows rows={interactionsByTool.get(linkedTool.id)} tabKey={tabKey} store={store} readOnly={readOnly} />
+            </AgentToolCard>
           )
         }
         return (
-          <details key={block.id} className="toolcall-block">
-            <summary>🔧 {block.name}</summary>
-            <pre className="args-text">{block.inputText}</pre>
-          </details>
+          <Fragment key={block.id}>
+            <details className="toolcall-block">
+              <summary>🔧 {block.name}</summary>
+              <pre className="args-text">{block.inputText}</pre>
+            </details>
+            <TranscriptInteractionRows rows={interactionsByTool.get(block.toolCallId)} tabKey={tabKey} store={store} readOnly={readOnly} />
+          </Fragment>
         )
       })}
       {!message.complete && <span className="streaming-cursor">▍</span>}
@@ -509,10 +542,12 @@ function AgentToolCard({
   tool,
   expanded,
   onToggle,
+  children,
 }: {
   tool: AgentToolCall
   expanded?: boolean
   onToggle: (open: boolean) => void
+  children?: ReactNode
 }): React.JSX.Element {
   const t = useAgentT()
   const isError = tool.status === 'failed' || tool.status === 'cancelled'
@@ -588,6 +623,7 @@ function AgentToolCard({
           ))}
         </div>
       )}
+      {children}
     </div>
   )
 }
@@ -1252,22 +1288,22 @@ function renderMarkdown(text: string): ReactNode {
 }
 
 function Inline({ text }: { text: string }): ReactNode {
-  const re = /(\*\*[^*]+\*\*|`[^`]+`)/
-  const m = text.match(re)
-  if (!m || m.index === undefined) return text
-  const before = text.slice(0, m.index)
-  const token = m[0]
-  const after = text.slice(m.index + token.length)
+  // Keep the tree flat: one nested Inline per token can overflow React's stack
+  // on long streamed replies, even though each individual token is small.
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g
   const nodes: ReactNode[] = []
-  if (before) nodes.push(before)
-  if (token.startsWith('**')) nodes.push(<strong key="b">{token.slice(2, -2)}</strong>)
-  else
-    nodes.push(
-      <code key="c" className="inline-code">
-        {token.slice(1, -1)}
-      </code>
-    )
-  nodes.push(<Inline key="r" text={after} />)
+  let offset = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > offset) nodes.push(text.slice(offset, match.index))
+    const token = match[0]
+    nodes.push(token.startsWith('**')
+      ? <strong key={match.index}>{token.slice(2, -2)}</strong>
+      : <code key={match.index} className="inline-code">{token.slice(1, -1)}</code>)
+    offset = match.index + token.length
+  }
+  if (offset === 0) return text
+  if (offset < text.length) nodes.push(text.slice(offset))
   return nodes
 }
 

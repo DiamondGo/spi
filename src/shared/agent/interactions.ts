@@ -18,6 +18,8 @@ type InteractionBase = {
   status: 'pending' | 'answered' | 'cancelled' | 'expired' | 'failed'
   title: string
   fields: readonly AgentInteractionField[]
+  /** Presentation association only; never an execution or approval grant. */
+  toolCallId?: string
   /** Absent means no native deadline; never invent a timeout for ordinary user feedback. */
   deadline?: number
 }
@@ -32,6 +34,7 @@ export interface AgentInteractionResolution {
   resolution: 'manual' | 'auto-allow-once' | 'cancelled' | 'expired' | 'failed'
   /** Minimal audit metadata only. User field values must never be copied here. */
   approvalScope?: string
+  toolCallId?: string
   toolName?: string
 }
 
@@ -53,6 +56,7 @@ function validateChoices(choices: readonly AgentInteractionChoice[]): Map<string
 export function validateAgentInteraction(interaction: AgentInteraction): void {
   if (!interaction || typeof interaction !== 'object' || !nonemptyId(interaction.id) || typeof interaction.title !== 'string' ||
     !['pending', 'answered', 'cancelled', 'expired', 'failed'].includes(interaction.status) || !Array.isArray(interaction.fields) ||
+    (interaction.toolCallId !== undefined && !nonemptyId(interaction.toolCallId)) ||
     (interaction.deadline !== undefined && (!Number.isFinite(interaction.deadline) || interaction.deadline < 0))) return invalidInteraction()
   const fields = new Map<string, AgentInteractionField>()
   const requestFields: readonly AgentInteractionField[] = interaction.fields

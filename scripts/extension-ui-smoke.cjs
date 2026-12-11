@@ -15,6 +15,7 @@ module.exports=async({app,waitFor,pass,workspace,artifacts,hashes,before})=>{
   const autoCount=()=>evaluate(`document.querySelectorAll('[data-auto-approved="true"]').length`)
   let n=await start('bash',{command:'printf SPI_EXT_PENDING'});await card();assert.equal(await autoCount(),0)
   assert.equal(await evaluate(`document.querySelector('.dialog-card:not(.answered)').dataset.interactionKind`),'tool-approval')
+  assert.ok(await evaluate(`document.querySelector('.dialog-card:not(.answered)').closest('.tool-card')?.dataset.toolId`),'pending approval belongs to its running tool')
   await mode(true);await settled(n);await waitFor(async()=>await autoCount()===1,'pending dialog auto reply audit');assert.equal(await live(),0)
   pass('YOLO switch resolves a displayed compatible Pi approval once and retires its buttons')
 
@@ -50,5 +51,17 @@ module.exports=async({app,waitFor,pass,workspace,artifacts,hashes,before})=>{
   assert.equal((await H.snapshot(app,id)).state.selectedModelKey,model.key)
   assert.deepEqual(hashes(),before);assert.equal(app.errors.length,0,JSON.stringify(app.errors))
   pass('no Pi settings, allowlist, model choice or renderer exceptions changed')
+  const placements=await evaluate(`Array.from(document.querySelectorAll('[data-auto-approved="true"]')).map(e=>({id:e.dataset.interactionId,toolId:e.closest('.tool-card')?.dataset.toolId}))`)
+  const audit=await evaluate(`window.__smokeEvents.filter(e=>e.change.type==='interaction-result').map(e=>e.change.result)`)
+  assert.equal(placements.length,3)
+  for(const placement of placements){assert.ok(placement.toolId);assert.equal(placement.toolId,audit.find(r=>r.id===placement.id)?.toolCallId)}
+  assert.equal(await evaluate(`document.querySelectorAll('[data-older-results],[data-unplaced-results]').length`),0,'new approvals must not enter a global audit pile')
+  assert.equal(await evaluate(`document.querySelector('.chat-message-items').lastElementChild.matches('.msg')`),true,'final prose stays last, with no approval tail')
+  pass('pending and automatic approvals stay under their exact tool cards; final prose has no audit tail',placements)
   const screenshot=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,'extension-auto-approval.png'),Buffer.from(screenshot.data,'base64'))
+  await app.send('Emulation.setDeviceMetricsOverride',{width:900,height:650,deviceScaleFactor:1,mobile:false})
+  await evaluate(`document.querySelector('[data-auto-approved="true"]').scrollIntoView({block:'center',behavior:'instant'})`)
+  await waitFor(()=>evaluate(`(()=>{const e=document.querySelector('[data-auto-approved="true"]'),r=e.getBoundingClientRect(),p=e.closest('.tool-card').getBoundingClientRect();return r.width>0&&r.left>=p.left&&r.right<=p.right&&r.bottom<=p.bottom&&r.top>=0&&r.bottom<=innerHeight})()`),'inline approval fits its tool in a narrow viewport')
+  const narrow=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,'extension-inline-approval-900.png'),Buffer.from(narrow.data,'base64'))
+  pass('inline approval stays within its tool card in a 900px viewport')
 }

@@ -110,4 +110,4 @@ missing-Xvfb startup, a too-small model context causing automatic compaction, an
 an overly strict settled-event condition; none is counted as a passing baseline.
 No real provider, Windows/macOS hardware or exact historical freeze diagnosis is
 claimed. These implementation measurements preceded release preparation; see
-[0.4.2 release notes](releases/0.4.2.md) for the subsequent release scope.
+[0.4.3 release notes](releases/0.4.3.md) for the subsequent release scope.

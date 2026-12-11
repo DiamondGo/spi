@@ -28,6 +28,10 @@ async function automationSessions(page) {
     return [sessionId, { ready: state.state.ready, enabled: state.automation.enabled }]
   }))) }
 }
+/** Native snapshot boundaries may transiently reject a read, including during initial attach. */
+async function pollAutomationSessions(page) {
+  try { return await automationSessions(page) } catch (error) { if (/Agent smoke agent.snapshot: conflict\b/.test(String(error?.message ?? error))) return null; throw error }
+}
 async function setAutomation(page, id, enabled) { return agent(page, 'setAutomation', { target: await target(page, id), enabled }) }
 const rowKey = reference => JSON.stringify([reference.agentBackendId, reference.profileId, reference.locator])
 async function selectModel(page, id, name = 'fixture') {
@@ -43,4 +47,4 @@ async function command(page,id,label,args='') {
   if(!found)throw Error('Missing standard smoke command '+label)
   return agent(page,'invokeCommand',{target:t,commandId:found.id,argumentsText:args})
 }
-module.exports = { call, agent, binding, target, snapshot, pollSnapshot, terminal, terminalWrite, layout, liveTabs, rowKey, selectModel, automationSessions, setAutomation, submit, command }
+module.exports = { call, agent, binding, target, snapshot, pollSnapshot, terminal, terminalWrite, layout, liveTabs, rowKey, selectModel, automationSessions, pollAutomationSessions, setAutomation, submit, command }

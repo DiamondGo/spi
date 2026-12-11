@@ -3,7 +3,7 @@ const H = require('./agent-smoke-helpers.cjs')
 // All tool actions/model traffic/configuration are confined to the test workspace/profile.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 module.exports=async({app,waitFor,pass,workspace,artifacts,hashes,before})=>{
-  const evaluate=expression=>app.eval(expression),snapshot=()=>H.automationSessions(app)
+  const evaluate=expression=>app.eval(expression),snapshot=()=>waitFor(()=>H.pollAutomationSessions(app),'readable automation snapshot')
   const id=Object.keys((await snapshot()).sessions)[0]
   assert.ok(id);const model=await H.selectModel(app,id)
   const mode=async enabled=>{await waitFor(()=>evaluate(`!document.querySelector('input[data-control="yolo"]').disabled`),'YOLO ready');await evaluate(`(()=>{const e=document.querySelector('input[data-control="yolo"]');if(e.checked!==${enabled})e.click()})()`);await waitFor(async()=>(await snapshot()).sessions[id].enabled===enabled&&await evaluate(`document.querySelector('input[data-control="yolo"]').checked===${enabled}`),'YOLO switch synchronized')}

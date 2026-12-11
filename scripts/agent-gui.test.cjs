@@ -358,6 +358,24 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       }
     })
 
+    await check('automation GUI polling waits only for snapshot conflict and never retries writes or hides other errors', async () => {
+      const H = require('./agent-smoke-helpers.cjs')
+      let failure = new Error('Agent smoke agent.snapshot: conflict'), calls = []
+      const page = { eval: async expression => {
+        calls.push(expression)
+        if (expression.includes('["list"]')) return [{ sessionId: 's', generation: 1 }]
+        assert.ok(expression.includes('["snapshot"]'), 'polling must use read-only list/snapshot only')
+        if (failure) throw failure
+        return { state: { ready: true }, automation: { enabled: true } }
+      } }
+      assert.equal(await H.pollAutomationSessions(page), null)
+      failure = null
+      assert.deepEqual(await H.pollAutomationSessions(page), { sessions: { s: { ready: true, enabled: true } } })
+      failure = new Error('Agent smoke agent.snapshot: unavailable')
+      await assert.rejects(H.pollAutomationSessions(page), /unavailable/)
+      assert.equal(calls.length, 6)
+    })
+
     await check('AgentChatView renders standard text/thinking/image/tool/diff blocks, model error codes, notifications, and read-only native queue with zero raw JSON', async () => {
       const ports = makePorts()
       const { store, key } = await seedStoreWithTab(AgentStore, ports, {

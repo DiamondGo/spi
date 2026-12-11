@@ -37,6 +37,7 @@ import { userMessageScrollTop, userMessageTargets } from '../../userMessageNavig
 import { Icon } from './AgentIcons'
 import {
   localizeMessageError,
+  localizeAgentNotification,
   useAgentLanguage,
   useAgentT,
 } from './agentI18n'
@@ -62,6 +63,7 @@ export function AgentChatView({
   readOnly: boolean
 }): React.JSX.Element {
   const t = useAgentT()
+  const language = useAgentLanguage()
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const autoScroll = useRef(tab.ui.scrollState.autoScroll)
@@ -239,7 +241,7 @@ export function AgentChatView({
               data-notification-level={note.level}
               role={note.level === 'error' ? 'alert' : 'status'}
             >
-              <span className="agent-notification-text">{note.message}</span>
+              <span className="agent-notification-text">{localizeAgentNotification(note, language)}</span>
               <button
                 type="button"
                 className="agent-notification-dismiss"

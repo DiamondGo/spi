@@ -6,6 +6,8 @@
 
 > **0.4.3:** [Smoother long streaming replies and approval prompts placed below their own tool executions](docs/releases/0.4.3.md). This patch keeps the [standard Agent workspace, state file and remote protocol v3 introduced in 0.4.0](docs/releases/0.4.0.md). Pi remains the only production backend. See the [current interface/permission/evidence audit](docs/history/m3-interface-audit.md), [configuration/migration](docs/configuration.md) and [technical verification](docs/history/m3-step8-verification.md).
 
+> **Unreleased source work:** [Cursor CLI backend](docs/cursor-backend.md) is now registered alongside Pi. It uses Cursor's native headless CLI, requires explicit unprotected-execution consent and does not enable YOLO or bypass Cursor permissions. This is not included in the published 0.4.3 packages; real Cursor-provider and additional-platform acceptance remain pending.
+
 ## Features
 
 - Directory/recent-session navigation, pinned history, independent tabs and drafts; repeated clicks activate the same session.

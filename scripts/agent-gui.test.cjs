@@ -42,7 +42,7 @@ function buildTestBarrel() {
       `export { AgentSessionHealthBanner } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentSessionHealthBanner.tsx'))}`,
       `export { AgentSessionActionDialog } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/AgentSessionActions.tsx'))}`,
       `export { createAgentBootstrapPort } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/agentBootstrapAdapter.ts'))}`,
-      `export { AgentI18nProvider, agentTranslate, localizeMessageError, localizeAgentError, localizeBootstrapCode } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/agentI18n.tsx'))}`,
+      `export { AgentI18nProvider, agentTranslate, localizeMessageError, localizeAgentError, localizeBootstrapCode, localizeAgentNotification } from ${JSON.stringify(path.join(root, 'src/renderer/src/components/agent/agentI18n.tsx'))}`,
     ].join('\n')
   )
   const filename = path.join(tmp, 'barrel.cjs')
@@ -338,7 +338,7 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
     const barrel = buildTestBarrel()
     const mainInputs = inspectInputs('src/renderer/src/main.tsx')
 
-    const { AgentApp, AgentStore, AgentI18nProvider, AgentChatView, AgentInteractionCard, AgentSettingsDialog, AgentBootstrapGate, AgentSessionHealthBanner, AgentSessionActionDialog, createAgentBootstrapPort, agentTranslate, localizeMessageError, localizeAgentError, localizeBootstrapCode } = barrel.mod
+    const { AgentApp, AgentStore, AgentI18nProvider, AgentChatView, AgentInteractionCard, AgentSettingsDialog, AgentBootstrapGate, AgentSessionHealthBanner, AgentSessionActionDialog, createAgentBootstrapPort, agentTranslate, localizeMessageError, localizeAgentError, localizeBootstrapCode, localizeAgentNotification } = barrel.mod
     const agentAppBundle = { inputs: barrel.inputs }
 
     await check('production main.tsx bundles the standard Agent graph, and new Agent modules have zero legacy Pi/IPC dependencies', () => {
@@ -374,6 +374,15 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       failure = new Error('Agent smoke agent.snapshot: unavailable')
       await assert.rejects(H.pollAutomationSessions(page), /unavailable/)
       assert.equal(calls.length, 6)
+    })
+
+    await check('owned notification codes localize independently of fallback text and legacy native notes remain readable', () => {
+      const note = { id: 'notice', level: 'warning', code: 'cursor-stop-unconfirmed', message: 'OLDER_PEER_FALLBACK' }
+      assert.ok(localizeAgentNotification(note, 'zh').includes('尚未确认外部工具'))
+      assert.ok(localizeAgentNotification(note, 'en').includes('external tool completion is not confirmed'))
+      assert.ok(!localizeAgentNotification(note, 'en').includes('OLDER_PEER_FALLBACK'))
+      assert.equal(localizeAgentNotification({ id: 'legacy', level: 'info', message: 'Native extension notice' }, 'en'), 'Native extension notice')
+      assert.equal(localizeAgentNotification({ id: 'future', level: 'info', code: 'future-owned-code', message: 'Readable fallback' }, 'zh'), 'Readable fallback')
     })
 
     await check('AgentChatView renders standard text/thinking/image/tool/diff blocks, model error codes, notifications, and read-only native queue with zero raw JSON', async () => {

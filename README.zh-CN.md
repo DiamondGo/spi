@@ -6,6 +6,8 @@
 
 > **0.4.3：**[优化长回复流式渲染，审批提示随对应工具执行显示，不再堆积在底部](docs/releases/0.4.3.md)。此补丁保留 [0.4.0 引入的标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)。生产后端仍只有 Pi。见[当前接口/权限/证据审计](docs/history/m3-interface-audit.md)、[配置与迁移](docs/configuration.md)和[技术验证](docs/history/m3-step8-verification.md)。
 
+> **未发布的源码改动：**已在 Pi 旁接入 [Cursor CLI 后端](docs/cursor-backend.md)，通过 Cursor 原生命令行的 headless 协议工作。发送前需明确确认无保护执行风险，不启用 YOLO、不绕过 Cursor 权限。已发布的 0.4.3 安装包尚不包含此功能；真实 Cursor 服务端与更多平台验收仍待进行。
+
 ## 功能
 
 - 目录/近期会话、置顶、多标签和独立草稿；重复点击同一会话只激活原 tab。

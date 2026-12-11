@@ -2,7 +2,9 @@ import type { AgentContentChange, AgentMessage, AgentToolCall } from './messages
 import type { AgentInteraction, AgentInteractionResolution } from './interactions'
 import type { AgentBackendState, AgentCapabilities, AgentLifecycle, AgentQueueSnapshot, AgentSessionIdentity, AgentSessionState } from './types'
 
-export interface AgentNotification { id: string; level: 'info' | 'warning' | 'error'; message: string }
+/** code is an optional sPi-owned display key, not a native event/permission payload.
+ * message remains the readable fallback for old peers and unknown display keys. */
+export interface AgentNotification { id: string; level: 'info' | 'warning' | 'error'; message: string; code?: string }
 export type AgentBackendChange = AgentContentChange
   /** Authoritative native context replacement, captured at a response-frame boundary. */
   | { type: 'context'; snapshot: Omit<AgentBackendSnapshot, 'sequence'> }

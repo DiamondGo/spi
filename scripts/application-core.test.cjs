@@ -156,6 +156,10 @@ if (process.argv[2] !== '--isolated' && process.argv[2] !== '--import-probe') {
           // Explicit metadata sandbox only; production must not infer a native root from paths.piSessions.
           createPiSessionHistory: config => services.createPiSessionHistory({ ...config, context: () => ({ platform: process.platform, home, cwd: env.cwd, agentDirectory: path.dirname(selectedPaths.piSessions) }) }),
           findPi: () => { stats.discoveries++; return options.findGate ? options.findGate.promise : Promise.resolve(options.findPath ?? 'synthetic-pi') },
+          // Cursor discovery in this isolated core fixture must not execute a host-installed CLI.
+          CursorAgentBackend: class extends services.CursorAgentBackend {
+            constructor(config) { super({ ...config, resolveLauncher: async () => { throw Error('isolated Cursor unavailable') } }) }
+          },
           // Sandbox overrides are a test-host composition choice, not a default core policy.
           PiAgentBackend: options.runtimeEnvironment ? class extends RecordingBackend {
             constructor(config) { super({ ...config, runtimeEnvironment: { ...options.runtimeEnvironment } }) }
@@ -188,6 +192,7 @@ if (process.argv[2] !== '--isolated' && process.argv[2] !== '--import-probe') {
       assert.equal((await b.call('agent:automation', { target, enabled: true })).ok, false)
       assert.deepEqual(await b.call('agent:automation', { target, enabled: 'true' }), { ok: false, error: { code: 'invalid-request' } })
       assert.equal(b.stats.backends.length, 1, 'Pi is passively registered even before discovery')
+      assert.equal(b.stats.backends[0].manager.hasBackend('cursor'), true, 'Cursor is registered through production composition without starting a task')
       assert.equal(b.stats.discoveries, 0, 'an invalid switch cannot discover Pi'); assert.equal(b.stats.opens, 0, 'an invalid switch cannot start a writer')
       await b.core.dispose()
     })

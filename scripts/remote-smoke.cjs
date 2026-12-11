@@ -15,7 +15,7 @@ async function deleteLiveTunnel(file){
   const api=new TunnelManagementHttpClient({name:'spi-smoke',version:'0'},ManagementApiVersions.Version20230927preview,async()=>'github '+token),id={tunnelId:saved.tunnelId,clusterId:saved.clusterId}
   const deleted=await api.deleteTunnel(id);try{await api.getTunnel(id);return false}catch(e){if(e?.response?.status!==404)throw e}return deleted
 }
-module.exports=async function({app:host,launch,stop,waitFor,pass,fill,artifacts,profile,workspace,connectPage}){
+module.exports=async function({app:host,launch,stop,waitFor,pass,fill,artifacts,profile,workspace,connectPage,launchOptions}){
   const live=process.argv.includes('--live'),relayMs=live?120000:30000,heaps={}
   let client,remote,observer,viewer,proxy,liveCleaned=false
   const shot=async(page,name)=>{const s=await page.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,name+'.png'),Buffer.from(s.data,'base64'))}
@@ -24,7 +24,7 @@ module.exports=async function({app:host,launch,stop,waitFor,pass,fill,artifacts,
   const closeSettings=async page=>{await page.eval(`document.querySelector('.settings-close').click()`);await waitFor(()=>page.eval(`!document.querySelector('.app-settings-dialog')`),'settings closed')}
   const pages=async instance=>{try{return await(await fetch(instance.origin+'/json/list')).json()}catch{return[]}}
   const remotePage=async instance=>{const t=await waitFor(async()=>(await pages(instance)).find(t=>t.type==='page'&&t.id!==instance.targetId),'remote renderer',relayMs);const p=await connectPage(t);await waitFor(()=>p.eval(`!!document.querySelector('.app-root[data-host-kind="remote"]')`),'formal remote App');return p}
-  const newClient=async name=>{const dir=path.join(artifacts,name);fs.mkdirSync(dir);const config=JSON.parse(fs.readFileSync(path.join(profile,'spi-config.json')));fs.writeFileSync(path.join(dir,'spi-config.json'),JSON.stringify({...config,layout:{viewMode:'dir',selectedDir:workspace,sessions:[]}}));fs.copyFileSync(path.join(profile,'spi-settings.json'),path.join(dir,'spi-settings.json'));return launch({profile:dir,waitForSession:false})}
+  const newClient=async name=>{const dir=path.join(artifacts,name);fs.mkdirSync(dir);const config=JSON.parse(fs.readFileSync(path.join(profile,'spi-config.json')));fs.writeFileSync(path.join(dir,'spi-config.json'),JSON.stringify({...config,layout:{viewMode:'dir',selectedDir:workspace,sessions:[]}}));fs.copyFileSync(path.join(profile,'spi-settings.json'),path.join(dir,'spi-settings.json'));return launch({...launchOptions,profile:dir,waitForSession:false})}
   const controlledFailure=async(page,expression)=>{const r=await page.eval(`Promise.resolve().then(()=>(${expression})).then(value=>({value}),()=>({rejected:true}))`);assert.ok(r.rejected||r.value?.ok===false,'forbidden call must not return host data: '+expression);return r}
   const stateFile=path.join(profile,'spi-remote-host.json')
   try{
@@ -103,6 +103,7 @@ module.exports=async function({app:host,launch,stop,waitFor,pass,fill,artifacts,
     await prompt('SPI_VIEWER_LIVE_OUTPUT');await waitFor(()=>viewer.eval(`document.querySelector('.chat-messages')?.textContent.includes('SPI_VIEWER_LIVE_OUTPUT')`),'viewer live stream')
     await typeInTerminal('SPI_CONTROL_PRIVATE');assert.equal(await viewer.eval(`window.__viewerTerminal.length`),0)
     await shot(viewer,'remote-read-only-viewer');await step('viewer receives history/live Agent output but cannot submit/compact/open terminal and receives zero controller terminal events')
+    if(process.argv.includes('--cursor-remote'))await require('./cursor-remote-check.cjs')({host,controller:remote,viewer,workspace,waitFor,pass,restoreId:sessionId})
     // Close viewer remote window (keep its parent process), so the controller remains the reconnect claimant.
     assert.equal(viewer.errors.length,0,JSON.stringify(viewer.errors));await viewer.eval('window.close()').catch(()=>{});viewer.ws.close();viewer=null
     if(!live){proxy.drop();await waitFor(()=>remote.eval(`window.__remoteStates.some(s=>s.state!=='connected')`),'relay drop observed');await waitFor(()=>remote.eval(`window.__remoteStates.at(-1)?.state==='connected'&&window.__remoteStates.some(s=>s.state==='connected'&&s.resync===true)`),'v3 reconnect/resync',relayMs);await waitFor(()=>remote.eval(`!document.querySelector('[data-remote-banner]')`),'drop banner cleared');assert.equal((await H.terminal(remote,'get',sessionId)).terminalId,terminal.terminalId);await typeInTerminal('SPI_AFTER_DROP');await prompt('SPI_AFTER_DROP_OUTPUT');await step('loopback drop reconnects with read-only resync, retains the same terminal and never replays sends')}

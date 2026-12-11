@@ -88,7 +88,7 @@ export function createApplicationCore(dependencies: ApplicationCoreDependencies)
 function startApplicationCore(dependencies: ApplicationCoreDependencies, services: ApplicationServices, registerDispose: (dispose: () => Promise<void>) => void) {
   const { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, screen, shell } = dependencies.electron
   const { findPi, loadManualPiPath, saveManualPiPath, loadManualNodePath, saveManualNodePath, createPiSessionHistory,
-    join, resolve, realpathSync, mkdirSync, readdir, randomUUID, PiAgentBackend, AgentManager, YoloPolicy, SettingsStore, themeChrome, QuitController, AppUpdates, installerRunner,
+    join, resolve, realpathSync, mkdirSync, readdir, randomUUID, PiAgentBackend, CursorAgentBackend, AgentManager, YoloPolicy, SettingsStore, themeChrome, QuitController, AppUpdates, installerRunner,
     trackManagedRuntime, updateRoot, translate, TerminalManager, launchDirectory, loadWindowState, trackWindowState,
     ApiRegistry, DevTunnelsBackend, LoopbackBackend, electronSecretStorage, loadOrCreateIdentity, RemoteHostService, createAgentRemoteClient,
     registerAgentWorkspace, createAgentHostProtocol, createAgentStateStore, createAgentBootstrap, createAgentRemoteMetadata, AGENT_STATE_CHANGED, AGENT_STATE_CHANNELS, decodeAgentCall, remoteFailure } = services
@@ -240,6 +240,8 @@ function startApplicationCore(dependencies: ApplicationCoreDependencies, service
     ensureRunning()
     if (agentManager) return agentManager
     const owner = new AgentManager()
+    const hasUi = (id?: string) => localWindows().some(w => !w.webContents.isCrashed() && w.webContents.getOSProcessId() > 0) ||
+      !!(id && agentRemote && owner.listSessionBindings().some(binding => binding.sessionId === id && agentRemote!.hasLiveUi(binding)))
     new PiAgentBackend({
       manager: owner, piPath: '',
       resolveLauncher: async () => {
@@ -253,10 +255,10 @@ function startApplicationCore(dependencies: ApplicationCoreDependencies, service
       },
       yolo: getYoloPolicy(), history,
       extensionPath: app.isPackaged ? join(paths.resourcesDirectory, 'spi-permission-extension.mjs') : join(__dirname, 'permissionExtension.js'),
-      hasUi: id => localWindows().some(w => !w.webContents.isCrashed() && w.webContents.getOSProcessId() > 0) ||
-        !!(id && agentRemote && owner.listSessionBindings().some(binding => binding.sessionId === id && agentRemote!.hasLiveUi(binding))),
+      hasUi,
       nodePath: loadManualNodePath
     })
+    new CursorAgentBackend({ manager: owner, hasUi })
     agentManager = owner
     return owner
   }

@@ -78,7 +78,7 @@ const queue = object({ version: count, paused: bool, items: array(object({ id, r
 const automation = object({ enabled: bool, available: bool, effective: bool, reason: optional(choice('unsupported', 'unknown-safety')) })
 const syncReason = choice('initializing', 'gap', 'overflow', 'conflict', 'disconnected', 'malformed', 'history-changed')
 const synchronization = variant('status', { ready: object({ status: choice('ready') }), 'resync-required': object({ status: choice('resync-required'), reason: syncReason }) })
-const notification = object({ id, level: choice('info', 'warning', 'error'), message: str })
+const notification = object({ id, level: choice('info', 'warning', 'error'), message: str, code: optional(id) })
 const snapshot = object({ identity, generation: positive, revision: count, cwd: id, state: object({ ...stateFields, lifecycle }), capabilities: capabilitiesData, messages: array(message), tools: array(tool), interactions: array(interaction), queue, automation, synchronization, notifications: array(notification) })
 const change: Parser = value => {
   const type = value?.type

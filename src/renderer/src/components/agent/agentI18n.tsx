@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { agentErrorText } from '../../../../shared/agent/api'
 import { agentEnglish } from '../../../../shared/agent/i18n'
 import { agentBootstrapText, type AgentBootstrapTextCode } from '../../../../shared/agent/bootstrap'
-import type { AgentSyncReason } from '../../../../shared/agent/events'
+import type { AgentNotification, AgentSyncReason } from '../../../../shared/agent/events'
 import type { AgentMessageErrorCode } from '../../../../shared/agent/messages'
 import type { AgentOperationErrorCode } from '../../../../shared/agent/types'
 import { translate, type TextParams } from '../../../../shared/i18n'
@@ -23,6 +23,10 @@ const messageErrorLabels: Record<AgentMessageErrorCode, string> = {
   timeout: '模型错误：请求超时',
   'provider-error': '模型错误：供应商错误',
   unknown: '模型错误：未知错误',
+}
+const notificationLabels: Readonly<Record<string, string>> = {
+  'cursor-stop-unconfirmed': '已请求停止 Cursor CLI；尚未确认外部工具已经结束。',
+  'cursor-history-unavailable': 'Cursor CLI 无法读取续聊前的历史；只显示本次打开后产生的输出。',
 }
 const syncReasonLabels: Record<AgentSyncReason, string> = {
   initializing: '同步原因：正在初始化', gap: '同步原因：事件序号缺口',
@@ -71,6 +75,9 @@ export function localizeAgentError(error: AgentLocalizedError, language: AppLang
 export function localizeMessageError(code: AgentMessageErrorCode | string | undefined, language: AppLanguage): string {
   const key = code && Object.prototype.hasOwnProperty.call(messageErrorLabels, code) ? code as AgentMessageErrorCode : 'unknown'
   return agentTranslate(messageErrorLabels[key], language)
+}
+export function localizeAgentNotification(note: AgentNotification, language: AppLanguage): string {
+  return agentTranslate(note.code && Object.hasOwn(notificationLabels, note.code) ? notificationLabels[note.code] : note.message, language)
 }
 export function localizeSyncReason(reason: AgentSyncReason, language: AppLanguage): string { return agentTranslate(syncReasonLabels[reason] ?? syncReasonLabels.conflict, language) }
 export function localizeBootstrapCode(code: AgentBootstrapTextCode, language: AppLanguage): string { return agentBootstrapText(code, language) }

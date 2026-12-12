@@ -1,5 +1,21 @@
 # Distribution verification / 分发验收
 
+## 0.5.1: GitHub public and verified; npm pending authentication
+
+- [GitHub v0.5.1](https://github.com/DiamondGo/spi/releases/tag/v0.5.1) is stable/non-draft, published 2026-12-12 01:15:38 UTC from immutable source `4f989d5a4f279aaef78b9fe7f4b2e312f3bb104b`. [Native release 48910285767](https://github.com/DiamondGo/spi/actions/runs/48910285767) passed Linux x64/arm64 and macOS Apple Silicon/Intel on its first attempt, plus provenance, full audit and publication. [Source Checks 48910280853](https://github.com/DiamondGo/spi/actions/runs/48910280853) passed.
+- All **11 public assets** passed anonymous download/hash verification. Each target binds a `no-build-dependencies` inventory with 1146 executable scripts inspected and forbidden build modules absent. Every target's bundled installer and the public standalone helper match SHA-256 `3861efa7e30ba587a5d739b6563a5651ec654c93f5594b29408348a6ef13b40f`. Native gates include Cursor subprocess regressions, Agent test type contracts, local/remote synthetic-Cursor GUI, existing Pi/remote/queue/context/approval/recovery/update checks and installed runtime tests; Linux x64 additionally passed full isolated distribution installation. This is not real Cursor-provider or live Dev Tunnels acceptance. macOS remains ad-hoc signed and unnotarized; Windows is not published.
+- A fresh public GitHub install passed in an isolated Linux x64 local profile with private HOME/XDG/Agent/runtime/bin and empty npm configs. It fetched only public metadata/helper/archive, matched the actual installed archive to the public manifest, then passed real native PTY, packaged GUI, real Pi with exactly one loopback model call, single-instance forwarding, Dev Tunnels default-off policy and active Chromium renderer sandbox. Personal Pi settings were hash-unchanged; no active user window or installation was upgraded/restarted. Local evidence: `.pi/verification/release-0.5.1/public-github-install.log` and its referenced isolated acceptance directory.
+- **npm `spi-agent-gui@0.5.1` is not public yet.** A single staged-publication attempt failed with E401 invalid authentication token, before a usable stage was returned. Anonymous registry checks on 2026-12-12 returned 404 for 0.5.1 and latest **0.4.0**. Maintainer reauthentication and any proof-of-presence approval are still required, followed by public pinned/latest metadata, tarball identity and clean Pi-install acceptance. GitHub updates remain usable independently; no repeated upload, version overwrite or token/OTP workaround was attempted.
+- The reviewed pending npm payload is `.pi/verification/release-0.5.1/npm/spi-agent-gui-0.5.1.tgz`, **73,455 bytes**, SHA-256 `e2dc9d4c212176c02677398ea158e871f18fa4a168328df99a972945421a86ca`, SHA-1 `59417c94878057b126b3ea3df5a7dff60dc99cb2`, exactly seven allowlisted files and no desktop binaries. Its installer matches the public helper above. These are reviewed local bytes, not a claim of public npm availability.
+- [Unpublished candidate v0.5.0](releases/0.5.0.md) remains at `dec8bbbbb9b645efcd7c873410db81baf1ee5685`. Its first Apple Silicon attempt timed out on custom compaction; the second passed compaction then hit read-only snapshot `conflict` in the installed queue GUI. 0.5.1 fixes only the test's read waiting (no write replay, assertion or timeout relaxation) and retains the Cursor/reliability product changes. No old tag, release asset or npm version was replaced.
+
+| Target | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Linux x64 | 131286307 | `fabefb4ce7b0ce44db8d92c60cff6bbb80c63747a53f0d06dd2be71cdb8df8f5` |
+| Linux arm64 | 133779287 | `49ef7f8bf2b777a67260b75226ce9dad49a48a0a5bf6303daf5bf2407c23d820` |
+| macOS arm64 | 124944877 | `b8e8e3a96e15f2bbd0be66b049222d605aefa37fc7b56849e823ec75a6884d0e` |
+| macOS x64 | 132086616 | `b107bfc6de4ce051462641cded57680c4e87935f6713159cf55cfc02b78316fa` |
+
 ## 0.4.0 候选：技术回归
 
 当前标准 GUI/新持久层/v3 的接口、权限和最终写入/发送边界见 [M3 审计](history/m3-interface-audit.md)，历史技术收口及评审修正见 [Step 8 验证记录](history/m3-step8-verification.md)。M3 已获 [用户验收](history/m3-user-acceptance.md)，作为 0.4.0 发布，发布状态见 [0.4.0 发行说明](releases/0.4.0.md)；本轮仅在 Linux x64 私有显示/临时配置中验证真实 Pi + 确定性 loopback 模型/v3 和本地 Linux dir 包，不继承下面历史发布的其它平台、公开安装或 live Dev Tunnels 验收。旧 release/npm/registry latest 的文字只记录当时状态，本轮不重新查询或发布它们。

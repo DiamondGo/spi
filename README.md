@@ -55,9 +55,9 @@ Source: [DiamondGo/spi](https://github.com/DiamondGo/spi). The npm package is **
 
 **Previous desktop/npm 0.1.4 clean-install acceptance:** Both native Linux architectures passed installed-runtime acceptance. Two fresh non-root x64 containers independently installed the public pinned/latest package through Pi in about 7 minutes, then passed all 9 sparse-desktop-PATH/manual-Node session checks and all 8 workspace/outbox checks, plus GUI/PTY/Pi RPC, icon/desktop ownership, single-instance and enabled renderer sandbox verification. The [percentage/slow-download/resume improvements](docs/downloads.md) are retained. No host credentials/configuration/binaries were mounted. Older immutable releases remain unchanged.
 
-For current desktop 0.3.7, use `pi install npm:spi-agent-gui@0.3.7`, the version-bound [GitHub bootstrap](docs/releases/0.3.7.md), or update an existing 0.3.6 desktop directly in sPi. From 0.3.2 onward, use Settings → Check for updates, the `!` notification, or `spi update`. Reinstalling an older immutable npm package selects that older desktop version, not 0.3.7. Installation does not hot-update a running window: save unfinished text and confirm Restart to apply. Saved Pi history, authentication and sPi preferences are preserved.
+**Desktop [0.5.1 is public on GitHub](https://github.com/DiamondGo/spi/releases/tag/v0.5.1)** after all four native targets and all 11 anonymous asset checks passed. Upgrade through Settings → Check for updates or `spi update`, or use the version-bound bootstrap below. **The matching npm 0.5.1 installer is pending maintainer authentication (E401); npm latest is still 0.4.0 as checked on 2026-12-12.** Reinstalling an older npm package selects that older desktop, not 0.5.1. Installation does not hot-update a running window: save unfinished text and confirm Restart to apply. Saved history, authentication and preferences are preserved. [Verification](docs/verification.md).
 
-The runtime/build tools use Electron 45.2.3 and electron-builder 26.18.0. Current full audit reports **0 high / 0 critical, 8 moderate**: upstream withdrew the picomatch advisory GHSA-fc5q-39xc-vjpf (2026-11-19), the 0.3.3/0.3.4 build-only exception is retired, and any high/critical finding now blocks for every version. Each runtime/installer must still prove the build-only modules absent. See [security scope](docs/releases/0.3.5.md).
+The runtime/build tools use Electron 45.2.3 and electron-builder 26.18.0. The 0.5.1 preparation full audit reports **0 high / 0 critical, 13 moderate**: upstream withdrew the picomatch advisory GHSA-fc5q-39xc-vjpf (2026-11-19), the 0.3.3/0.3.4 build-only exception is retired, and any high/critical finding now blocks for every version. Each runtime/installer must still prove the build-only modules absent. See [security scope](docs/releases/0.3.5.md).
 
 The **0.3.2 GitHub installer/update matrix is Linux x64/ARM64 and macOS Apple Silicon/Intel**, gated by four native builds and a complete canonical manifest. Windows remains deferred. Older npm versions and historical Linux-only manifests are immutable; supplemental old Mac downloads below do not change them. Linux archives state their build glibc baseline; a graphical desktop, system Electron libraries and a working Chromium sandbox are required. Ubuntu 24+ AppArmor policies may require an administrator-provided user-namespace allowlist; the installer never disables the sandbox or changes host security policy. Windows/macOS releases are not notarized/Developer-ID signed by default (macOS uses ad-hoc signing); OS security warnings are possible. Do not disable OS protections.
 
@@ -67,12 +67,12 @@ Install **Pi** first and configure authentication/models using Pi itself. The bo
 
 ## Install
 
-### GitHub installer — historical desktop 0.3.7 example
+### GitHub installer — desktop 0.5.1
 
 ```bash
-curl -fL https://github.com/DiamondGo/spi/releases/download/v0.3.7/install.sh -o /tmp/spi-install-0.3.7.sh
+curl -fL https://github.com/DiamondGo/spi/releases/download/v0.5.1/install.sh -o /tmp/spi-install-0.5.1.sh
 # Review the downloaded script first.
-bash /tmp/spi-install-0.3.7.sh --version 0.3.7
+bash /tmp/spi-install-0.5.1.sh --version 0.5.1
 ```
 
 Save drafts and quit the old window, then use the launch command printed by the installer (normally `spi`). This also replaces the old 0.3.1 HTTP-415 launcher without npm. Later use GUI updates or `spi update`.
@@ -84,7 +84,7 @@ pi install npm:spi-agent-gui
 spi
 ```
 
-npm remains a supported first-install entry. Future stable releases should publish a matching lightweight npm package after GitHub verification; subsequent GUI/CLI updates primarily use GitHub and do not depend on npm. GitHub and npm 0.3.7 are public; npm latest is 0.3.7. The public payload is byte-identical to the reviewed package, and the pinned isolated Pi install selected CLI/runtime 0.3.7. [Release-channel policy](docs/releasing.md).
+npm remains a supported first-install entry, but **0.5.1 publication is pending npm reauthentication**; the unversioned command currently selects npm latest 0.4.0. Use the verified GitHub installer above or in-app/CLI updates for desktop 0.5.1 now. A matching lightweight npm payload is prepared; it is not claimed public until registry metadata, tarball identity and a clean Pi install are verified. [Release-channel policy](docs/releasing.md).
 
 A verified personal install downloads the desktop release matching the npm package version and creates `spi` next to the Pi launcher when writable. Loading the extension never starts a GUI. Use `/spi` to open the current project, or `/spi-install` for explicit installation. No active TUI session is transferred to the GUI.
 

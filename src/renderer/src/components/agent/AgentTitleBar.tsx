@@ -113,7 +113,9 @@ export function AgentTitleBar({
     ? t('正在切换后端…')
     : backendSelectable
       ? t('发送第一条消息前可以切换后端，草稿和附件会保留。')
-      : t('已开始的会话或历史会话不能切换后端。')
+      : activeTab?.ui.backendSelectable
+        ? t('当前会话暂不可切换后端，请待同步、连接或操作状态恢复后重试。')
+        : t('已开始的会话或历史会话不能切换后端。')
 
   const automation = snapshot?.automation
   const waitingApproval = snapshot?.state.execution === 'waiting-approval'

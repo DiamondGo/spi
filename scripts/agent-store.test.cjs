@@ -629,7 +629,69 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       h.sessionsById.get(next.sessionId).replaceCapabilities({ ...h.backendB.capabilities, optional: { ...h.backendB.capabilities.optional, compaction: { level: 'unsupported', scope: [], evidence: [] } } })
       h.sessionsById.get(next.sessionId).setCompaction({ status: 'unknown' })
       assert.equal(store.canSelectBackend(next.key), true)
-      assert.ok(await store.selectBackend(next.key, 'fixture-a'))
+      const backToA = await store.selectBackend(next.key, 'fixture-a')
+      assert.ok(backToA)
+      assert.equal(backToA.profileId, h.backendA.profiles[0].id, 'title-bar switching uses the first registered target profile, not the old sidebar profile')
+      store.dispose()
+    })
+
+    await check('temporary sync, transport and readiness changes never permanently lock an unused backend', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/unused' })
+      const healthy = store.getState().tabs[tab.key]
+      const temporary = [
+        ...['gap', 'conflict', 'history-changed', 'disconnected'].map(reason => ({ synchronization: { status: 'resync-required', reason } })),
+        { snapshot: null },
+        { snapshot: { ...healthy.snapshot, state: { ...healthy.snapshot.state, ready: false } } },
+        { snapshot: { ...healthy.snapshot, state: { ...healthy.snapshot.state, transport: { status: 'unresponsive' } } } },
+        { snapshot: { ...healthy.snapshot,
+          capabilities: { ...healthy.snapshot.capabilities, optional: { ...healthy.snapshot.capabilities.optional, compaction: { level: 'supported', scope: ['compact'], evidence: [] } } },
+          state: { ...healthy.snapshot.state, compaction: { status: 'unknown' } },
+        } },
+        { healthMode: 'recovering' },
+      ]
+      for (const change of temporary) {
+        store.patchTab(tab.key, current => ({ ...current, ...change }))
+        assert.equal(store.canSelectBackend(tab.key), false)
+        assert.equal(store.getState().tabs[tab.key].ui.backendSelectable, true, JSON.stringify(change))
+        store.patchTab(tab.key, current => ({ ...current, snapshot: healthy.snapshot, synchronization: healthy.synchronization, healthMode: healthy.healthMode }))
+        assert.equal(store.canSelectBackend(tab.key), true, 'temporary gates recover without resetting eligibility')
+      }
+      // Exercise the real replica disconnect/list/subscribe/snapshot flow, not only patched UI state.
+      store.invalidateAllOnDisconnect()
+      assert.equal(store.canSelectBackend(tab.key), false)
+      assert.equal(store.getState().tabs[tab.key].ui.backendSelectable, true)
+      await store.reconnectWithoutOpenOrReplay()
+      assert.equal(store.canSelectBackend(tab.key), true)
+      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'open').length, 1, 'reconnect never creates another session')
+      assert.ok(await store.selectBackend(tab.key, 'fixture-b'))
+      store.dispose()
+    })
+
+    await check('every observed usage signal permanently locks backend selection even after content is cleared', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const signals = [
+        snapshot => ({ ...snapshot, messages: [{}] }),
+        snapshot => ({ ...snapshot, tools: [{}] }),
+        snapshot => ({ ...snapshot, interactions: [{}] }),
+        snapshot => ({ ...snapshot, queue: { ...snapshot.queue, items: [{}] } }),
+        snapshot => ({ ...snapshot, state: { ...snapshot.state, nativeQueue: { items: [{}] } } }),
+        snapshot => ({ ...snapshot, state: { ...snapshot.state, task: { id: 'settled', status: 'settled', outcome: 'completed' } } }),
+        snapshot => ({ ...snapshot, state: { ...snapshot.state, execution: 'running' } }),
+      ]
+      for (const signal of signals) {
+        const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/used' })
+        const empty = store.getState().tabs[tab.key].snapshot
+        store.patchTab(tab.key, current => ({ ...current, snapshot: signal(empty) }))
+        assert.equal(store.getState().tabs[tab.key].ui.backendSelectable, false)
+        store.patchTab(tab.key, current => ({ ...current, snapshot: empty }))
+        assert.equal(store.canSelectBackend(tab.key), false)
+        assert.equal(await store.selectBackend(tab.key, 'fixture-b'), null)
+      }
       store.dispose()
     })
 
@@ -700,6 +762,51 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       store.dispose()
     })
 
+    await check('post-open readiness failures explain cancellation, retain drafts, clean up replacements and remain retryable', async () => {
+      for (const failure of ['source-not-ready', 'target-not-ready', 'target-snapshot-failed']) {
+        const h = createHostHarness()
+        const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+        await store.initialize()
+        const source = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/new' })
+        store.setDraft(source.key, 'unsent draft')
+        const images = [{ mimeType: 'image/png', data: 'aW1hZ2U=' }]
+        store.setPendingImages(source.key, images)
+        const open = h.api.open, snapshot = h.api.snapshot
+        h.api.open = async request => {
+          const result = await open(request)
+          if (result.ok && failure !== 'target-snapshot-failed') {
+            const session = h.sessionsById.get(failure === 'source-not-ready' ? source.sessionId : result.value.sessionId)
+            session.state.ready = false
+            session.publishState()
+          }
+          return result
+        }
+        if (failure === 'target-snapshot-failed') h.api.snapshot = target => target.sessionId === source.sessionId
+          ? snapshot(target) : Promise.resolve({ ok: false, error: { code: 'unavailable' } })
+        assert.equal(await store.selectBackend(source.key, 'fixture-b'), null)
+        const current = store.getState().tabs[source.key]
+        assert.deepEqual(current.ui.operationError, { kind: 'ui', code: failure === 'source-not-ready' ? 'backend-switch-source-not-ready' : 'backend-switch-target-not-ready' })
+        assert.equal(current.ui.draft, 'unsent draft')
+        assert.deepEqual(current.ui.pendingImages, images)
+        assert.equal(current.ui.backendSelectable, true)
+        assert.equal(current.ui.backendSwitching, false)
+        assert.deepEqual(store.getState().tabOrder, [source.key])
+        assert.equal(h.manager.listSessionBindings().length, 1)
+        assert.equal(h.calls.some(c => Array.isArray(c) && c[0] === 'close' && c[1].sessionId === source.sessionId), false)
+        h.api.open = open
+        h.api.snapshot = snapshot
+        const session = h.sessionsById.get(source.sessionId)
+        session.state.ready = true
+        session.publishState()
+        assert.equal(store.canSelectBackend(source.key), true)
+        const replacement = await store.selectBackend(source.key, 'fixture-b')
+        assert.ok(replacement)
+        assert.equal(replacement.ui.operationError, undefined)
+        assert.equal(replacement.ui.draft, 'unsent draft')
+        store.dispose()
+      }
+    })
+
     await check('backend replacement rejects unavailable/read-only/disconnected requests and rechecks activity and focus after opening', async () => {
       const h = createHostHarness()
       const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
@@ -730,6 +837,7 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       assert.equal(await racing, null)
       assert.ok(store.getState().tabs[fresh.key], 'a now-active source must not be closed')
       assert.equal(store.getState().tabs[fresh.key].snapshot.messages.length, 1)
+      assert.deepEqual(store.getState().tabs[fresh.key].ui.operationError, { kind: 'ui', code: 'backend-switch-session-used' })
       store.dispose()
     })
 

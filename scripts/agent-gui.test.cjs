@@ -699,6 +699,16 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.ok(!picker.slice(0, picker.indexOf('>')).includes('disabled'))
       assert.match(picker, /<option value="cursor" disabled="">Cursor CLI \(Unavailable\)<\/option>/)
       assert.ok(!html.includes('发送第一条消息前'), 'backend help is translated in English')
+      const readySnapshot = store.getState().tabs[key].snapshot
+      store.patchTab(key, tab => ({ ...tab, snapshot: { ...tab.snapshot, state: { ...tab.snapshot.state, ready: false } } }))
+      html = render()
+      assert.match(html, /<select[^>]*data-control="backend"[^>]*disabled=""/)
+      assert.ok(html.includes('Backend switching is temporarily unavailable'))
+      assert.ok(!html.includes('Started sessions and history sessions cannot switch backend'))
+      store.patchTab(key, tab => ({ ...tab, snapshot: readySnapshot }))
+      assert.ok(!render().match(/<select[^>]*data-control="backend"[^>]*>/)[0].includes('disabled'))
+      store.patchTab(key, tab => ({ ...tab, ui: { ...tab.ui, operationError: { kind: 'ui', code: 'backend-switch-target-not-ready' } } }))
+      assert.ok(render().includes('Cannot switch backend: the new session is not ready. Please retry later.'))
       store.patchTab(key, tab => ({ ...tab, ui: { ...tab.ui, backendSwitching: true } }))
       html = render()
       assert.match(html, /<select[^>]*data-control="backend"[^>]*disabled=""/)
@@ -1086,6 +1096,15 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
         const zh = localizeAgentError({ kind: 'operation', code }, 'zh')
         const en = localizeAgentError({ kind: 'operation', code }, 'en')
         assert.ok(zh && en && zh !== en)
+      }
+
+      for (const [code, zhPart, enPart] of [
+        ['backend-switch-session-used', '原会话已被使用', 'the original session has been used'],
+        ['backend-switch-source-not-ready', '原会话状态已变化或暂不可操作', 'the original session has changed or is temporarily unavailable'],
+        ['backend-switch-target-not-ready', '新会话尚未就绪', 'the new session is not ready'],
+      ]) {
+        assert.ok(localizeAgentError({ kind: 'ui', code }, 'zh').includes(zhPart))
+        assert.ok(localizeAgentError({ kind: 'ui', code }, 'en').includes(enPart))
       }
 
       // Remote read-only disconnecting window: one top-level remote banner, no duplicate sync disconnect banner, no InputBar

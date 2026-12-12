@@ -197,18 +197,24 @@ function defaultUiState(): AgentTabUiState {
   }
 }
 
+/** Observed use is permanent; readiness/transport/synchronization are only temporary gates. */
+function hasSessionUsage(snapshot: AgentSessionSnapshot | null): boolean {
+  return Boolean(snapshot && (
+    snapshot.state.execution !== 'idle' || snapshot.state.task || snapshot.messages.length ||
+    snapshot.tools.length || snapshot.interactions.length || snapshot.queue.items.length ||
+    snapshot.state.nativeQueue?.items.length
+  ))
+}
+
 function isEmptyNewSession(tab: AgentTabState): boolean {
   const snapshot = tab.snapshot
   return Boolean(
     tab.ui.backendSelectable && tab.binding && tab.healthMode === 'active' &&
-    tab.synchronization.status === 'ready' && snapshot &&
+    tab.synchronization.status === 'ready' && snapshot && !hasSessionUsage(snapshot) &&
     snapshot.state.lifecycle === 'open' && snapshot.state.ready &&
-    snapshot.state.transport.status === 'healthy' && snapshot.state.execution === 'idle' &&
+    snapshot.state.transport.status === 'healthy' &&
     (snapshot.state.compaction.status === 'idle' ||
-      snapshot.state.compaction.status === 'unknown' && snapshot.capabilities.optional.compaction.level === 'unsupported') &&
-    !snapshot.state.task && !snapshot.messages.length &&
-    !snapshot.tools.length && !snapshot.interactions.length && !snapshot.queue.items.length &&
-    !snapshot.state.nativeQueue?.items.length
+      snapshot.state.compaction.status === 'unknown' && snapshot.capabilities.optional.compaction.level === 'unsupported')
   )
 }
 
@@ -462,7 +468,7 @@ export class AgentStore {
       let updated = updater(current)
       if (updated === current) return prev
       // Once activity is observed, becoming idle/empty again must never unlock a used session.
-      if (updated.ui.backendSelectable && !isEmptyNewSession(updated)) {
+      if (updated.ui.backendSelectable && hasSessionUsage(updated.snapshot)) {
         updated = { ...updated, ui: { ...updated.ui, backendSelectable: false } }
       }
       return { ...prev, tabs: { ...prev.tabs, [tabKey]: updated } }
@@ -1386,7 +1392,7 @@ export class AgentStore {
     let replacement: AgentTabState | null = null
     let replacementKey: string | null = null
     let committed = false
-    this.patchTab(tabKey, tab => ({ ...tab, ui: { ...tab.ui, backendSwitching: true } }))
+    this.patchTab(tabKey, tab => ({ ...tab, ui: { ...tab.ui, backendSwitching: true, operationError: undefined } }))
     try {
       const opened = await this.ports.api.open({
         agentBackendId, profileId: backend.profiles[0].id, cwd: source.cwd,
@@ -1399,9 +1405,18 @@ export class AgentStore {
       // Keep the replacement blocked until the original has closed successfully.
       replacement = await this.attachBinding(opened.value, { activate: false, backendSwitching: true })
       const current = this.state.tabs[tabKey]
-      if (this.disposed || this.mountEpoch !== epoch || !this.state.connected || this.state.readOnly ||
-        !current || current.binding?.generation !== generation || !isEmptyNewSession(current) ||
-        !isEmptyNewSession({ ...replacement, ui: { ...replacement.ui, backendSelectable: true } })) return null
+      if (this.disposed || this.mountEpoch !== epoch || !current) return null
+      const error: AgentLocalizedError | null = hasSessionUsage(current.snapshot)
+        ? { kind: 'ui', code: 'backend-switch-session-used' }
+        : !this.state.connected || this.state.readOnly || current.binding?.generation !== generation || !isEmptyNewSession(current)
+          ? { kind: 'ui', code: 'backend-switch-source-not-ready' }
+          : !isEmptyNewSession({ ...replacement, ui: { ...replacement.ui, backendSelectable: true } })
+            ? { kind: 'ui', code: 'backend-switch-target-not-ready' }
+            : null
+      if (error) {
+        this.patchTab(tabKey, tab => ({ ...tab, ui: { ...tab.ui, operationError: error } }))
+        return null
+      }
       const preserved = current.ui
       const index = this.state.tabOrder.indexOf(tabKey)
       let activate = this.state.activeTabKey === tabKey

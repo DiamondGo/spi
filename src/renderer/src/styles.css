@@ -127,6 +127,7 @@ body,
 .tb-choice { position: relative; display: flex; align-items: center; height: 28px; min-width: 0; padding: 3px 8px; border: 1px solid #484d59; border-radius: 5px; background: #2b2e36; cursor: pointer; }
 .tb-choice { flex-shrink: 0; }
 .tb-choice:has(.tb-model) { width: 200px; }
+.tb-choice:has(.tb-backend) { width: 100px; }
 .tb-choice:has(.tb-thinking) { width: 115px; }
 .tb-choice:hover { background: #383e4a; border-color: #75829b; }
 .tb-choice:focus-within { outline: 2px solid #6da7ff; outline-offset: 1px; }
@@ -161,6 +162,7 @@ body,
   .tb-status { display: none; }
   .tb-details { gap: 4px; }
   .tb-choice:has(.tb-model) { width: 120px; }
+  .tb-choice:has(.tb-backend) { width: 80px; }
   .tb-choice:has(.tb-thinking) { width: 88px; }
 }
 .tb-model { color: #aaf; }

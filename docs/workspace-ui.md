@@ -4,6 +4,12 @@
 
 The core editable outbox first shipped in Linux desktop v0.1.2. Minimization is public in [GitHub desktop 0.3.3](releases/0.3.3.md); matching npm 0.3.3 is public and latest, with public pinned/latest Pi installation checks and the pinned npm-installed pending-panel GUI suite verified. Immutable 0.3.2 packages are unchanged.
 
+## Session backend and title bar / 会话后端与顶部栏
+
+The backend picker beside the title-bar model picker shows the active session's backend. A freshly created, unused session can switch backend before its first send: sPi creates a new empty session in the same directory, preserves the unsent draft and attachments, then closes the old empty session. Backend-specific model/settings, YOLO state and execution consent are not transferred. Sending and editing are temporarily disabled during replacement. Used sessions, history/restored sessions and read-only/disconnected views cannot switch backend; finishing a run does not unlock it. The sidebar backend/profile picker still chooses the backend for newly created sessions. YOLO is immediately to the right of context/token percentage.
+
+顶部模型下拉框旁的后端选项显示当前会话的 backend。全新、尚未使用的会话可在首次发送前切换：在同一目录创建新的空会话，保留草稿与附件，再关闭原空会话；不迁移模型／配置、YOLO 或执行授权。切换期间暂时禁用编辑与发送。已使用、历史／恢复会话，以及只读／断线窗口均不能切换；运行结束也不会解锁。侧栏后端／配置仍用于选择新建会话的 backend。YOLO 位于上下文／token 百分比右侧。
+
 ## Sidebar
 
 Directory mode has a draggable horizontal separator between directory and session panes. Content never changes its ratio; each pane scrolls independently. Drag with the mouse, use Arrow Up/Down (Shift for larger steps), double-click or press Home to restore half/half. Small fixed minimums protect the session header when resizing the window. From 0.4.0 the ratio is debounced into `spi-agent-state.json` only after initialization/restoration is ready; legacy layout fields are not rewritten. Recent view uses the remaining sidebar height below the view/backend/profile controls.

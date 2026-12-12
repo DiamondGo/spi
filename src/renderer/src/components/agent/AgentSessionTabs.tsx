@@ -93,7 +93,7 @@ export function AgentSessionTabs({
               <button
                 type="button"
                 className="session-tab-close"
-                disabled={tab.healthMode === 'recovering'}
+                disabled={tab.healthMode === 'recovering' || tab.ui.backendSwitching}
                 onClick={e => {
                   e.stopPropagation()
                   const pendingCount = snap?.queue.items.length ?? 0

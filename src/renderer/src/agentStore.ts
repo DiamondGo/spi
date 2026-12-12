@@ -81,6 +81,9 @@ export interface AgentTabUiState {
   interactionAnchors: Record<string, AgentInteractionAnchor>
   models: readonly AgentModelDescriptor[]
   modelsLoading: boolean
+  /** Only sessions created here without a history reference may replace their empty backend. */
+  backendSelectable?: boolean
+  backendSwitching?: boolean
   commands: readonly AgentCommandDescriptor[]
   contextUsage: AgentContextUsage | null
 }
@@ -192,6 +195,21 @@ function defaultUiState(): AgentTabUiState {
     commands: [],
     contextUsage: null,
   }
+}
+
+function isEmptyNewSession(tab: AgentTabState): boolean {
+  const snapshot = tab.snapshot
+  return Boolean(
+    tab.ui.backendSelectable && tab.binding && tab.healthMode === 'active' &&
+    tab.synchronization.status === 'ready' && snapshot &&
+    snapshot.state.lifecycle === 'open' && snapshot.state.ready &&
+    snapshot.state.transport.status === 'healthy' && snapshot.state.execution === 'idle' &&
+    (snapshot.state.compaction.status === 'idle' ||
+      snapshot.state.compaction.status === 'unknown' && snapshot.capabilities.optional.compaction.level === 'unsupported') &&
+    !snapshot.state.task && !snapshot.messages.length &&
+    !snapshot.tools.length && !snapshot.interactions.length && !snapshot.queue.items.length &&
+    !snapshot.state.nativeQueue?.items.length
+  )
 }
 
 /** A tab losing its live binding keeps the history reference, so a saved layout restores the same
@@ -441,8 +459,12 @@ export class AgentStore {
     this.setState(prev => {
       const current = prev.tabs[tabKey]
       if (!current) return prev
-      const updated = updater(current)
+      let updated = updater(current)
       if (updated === current) return prev
+      // Once activity is observed, becoming idle/empty again must never unlock a used session.
+      if (updated.ui.backendSelectable && !isEmptyNewSession(updated)) {
+        updated = { ...updated, ui: { ...updated.ui, backendSelectable: false } }
+      }
       return { ...prev, tabs: { ...prev.tabs, [tabKey]: updated } }
     }, progress)
   }
@@ -1335,7 +1357,97 @@ export class AgentStore {
       this.setState(prev => ({ ...prev, globalError: error }))
       return null
     }
-    return this.attachBinding(res.value, { activate })
+    const tab = await this.attachBinding(res.value, { activate })
+    if (!request.reference) {
+      this.patchTab(tab.key, current => ({
+        ...current,
+        ui: { ...current.ui, backendSelectable: true },
+      }))
+    }
+    return this.state.tabs[tab.key] ?? null
+  }
+
+  canSelectBackend(tabKey: string): boolean {
+    const tab = this.state.tabs[tabKey]
+    return Boolean(!this.disposed && this.state.connected && !this.state.readOnly && tab &&
+      !tab.ui.backendSwitching && !tab.ui.submitting && !tab.ui.acknowledgingConsent &&
+      !tab.ui.cancelling && !tab.ui.checkingHealth && isEmptyNewSession(tab))
+  }
+
+  /** Replace a never-used session, not its backend identity. No history or permissions cross over. */
+  async selectBackend(tabKey: string, agentBackendId: string): Promise<AgentTabState | null> {
+    const source = this.state.tabs[tabKey]
+    const backend = this.state.backends.find(item => item.agentBackendId === agentBackendId)
+    if (!this.canSelectBackend(tabKey) || !source || !backend ||
+      backend.availability?.status === 'unavailable' || !backend.profiles.length) return null
+    if (source.agentBackendId === agentBackendId) return source
+    const epoch = this.mountEpoch
+    const generation = source.binding!.generation
+    let replacement: AgentTabState | null = null
+    let replacementKey: string | null = null
+    let committed = false
+    this.patchTab(tabKey, tab => ({ ...tab, ui: { ...tab.ui, backendSwitching: true } }))
+    try {
+      const opened = await this.ports.api.open({
+        agentBackendId, profileId: backend.profiles[0].id, cwd: source.cwd,
+      })
+      if (!opened.ok) {
+        this.patchTab(tabKey, tab => ({ ...tab, ui: { ...tab.ui, operationError: this.operationFailure(opened.error) } }))
+        return null
+      }
+      replacementKey = agentTabKey(this.state.host, opened.value.identity.agentBackendId, opened.value.identity.profileId, opened.value.sessionId)
+      // Keep the replacement blocked until the original has closed successfully.
+      replacement = await this.attachBinding(opened.value, { activate: false, backendSwitching: true })
+      const current = this.state.tabs[tabKey]
+      if (this.disposed || this.mountEpoch !== epoch || !this.state.connected || this.state.readOnly ||
+        !current || current.binding?.generation !== generation || !isEmptyNewSession(current) ||
+        !isEmptyNewSession({ ...replacement, ui: { ...replacement.ui, backendSelectable: true } })) return null
+      const preserved = current.ui
+      const index = this.state.tabOrder.indexOf(tabKey)
+      let activate = this.state.activeTabKey === tabKey
+      // A user switching to another tab while close is pending must keep that focus.
+      let previousActive = this.state.activeTabKey
+      const unwatch = this.subscribe(() => {
+        const active = this.state.activeTabKey
+        if (active !== previousActive && (previousActive !== tabKey || this.state.tabs[tabKey])) activate = false
+        previousActive = active
+      })
+      let closed: boolean
+      try { closed = await this.closeTab(tabKey) } finally { unwatch() }
+      if (!closed) return null
+      const nextKey = replacement.key
+      this.patchTab(nextKey, tab => ({
+        ...tab,
+        ui: {
+          ...tab.ui,
+          draft: preserved.draft,
+          draftRevision: preserved.draftRevision + 1,
+          pendingImages: preserved.pendingImages,
+          // Native delivery modes belong to the old backend; never silently replay them.
+          sendMode: 'normal',
+          backendSelectable: true,
+          backendSwitching: false,
+        },
+      }))
+      this.setState(prev => {
+        const tabOrder = prev.tabOrder.filter(key => key !== nextKey)
+        tabOrder.splice(Math.min(index, tabOrder.length), 0, nextKey)
+        return { ...prev, tabOrder, activeTabKey: activate ? nextKey : prev.activeTabKey }
+      })
+      committed = true
+      return this.state.tabs[nextKey] ?? null
+    } catch {
+      this.patchTab(tabKey, tab => ({ ...tab, ui: { ...tab.ui, operationError: { kind: 'operation', code: 'unavailable' } } }))
+      return null
+    } finally {
+      if (replacementKey && !committed) {
+        // Also clean up when subscribe/attach throws after publishing the replacement tab.
+        // Failed cleanup stays visible as an ordinary tab; never hide a live session.
+        try { await this.closeTab(replacementKey) } catch { /* Retain the visible tab on transport failure. */ }
+        this.patchTab(replacementKey, tab => ({ ...tab, ui: { ...tab.ui, backendSwitching: false } }))
+      }
+      this.patchTab(tabKey, tab => ({ ...tab, ui: { ...tab.ui, backendSwitching: false } }))
+    }
   }
 
   /** Names the tab of a blocking session (if this window shows it) so the user knows what to check. */
@@ -1483,7 +1595,7 @@ export class AgentStore {
   /** Core attach flow: subscribe BEFORE snapshot, preserving UI state across generation/reconnects. */
   async attachBinding(
     binding: AgentSessionBinding,
-    options: { activate?: boolean } = {}
+    options: { activate?: boolean; backendSwitching?: boolean } = {}
   ): Promise<AgentTabState> {
     const key = agentTabKey(
       this.state.host,
@@ -1536,10 +1648,11 @@ export class AgentStore {
               ? {
                   unprotectedConsentGeneration: undefined,
                   needsUnprotectedConfirmation: false,
+                  backendSelectable: false,
                 }
               : {}),
           }
-        : defaultUiState()
+        : { ...defaultUiState(), backendSwitching: options.backendSwitching }
 
       this.setState(prev => {
         const tab: AgentTabState = {
@@ -2065,7 +2178,7 @@ export class AgentStore {
    */
   async acknowledgeUnprotectedExecution(tabKey: string): Promise<boolean> {
     const tab = this.state.tabs[tabKey]
-    if (!tab?.binding || this.state.readOnly || tab.healthMode !== 'active') return false
+    if (!tab?.binding || this.state.readOnly || tab.healthMode !== 'active' || tab.ui.backendSwitching) return false
     const safety = tab.snapshot?.capabilities.safety
     if (safety?.preExecutionGate.level !== 'unsupported') return false
 
@@ -2149,7 +2262,7 @@ export class AgentStore {
     if (existingFlight) return existingFlight
 
     const tab = this.state.tabs[tabKey]
-    if (!tab) return
+    if (!tab || tab.ui.backendSwitching) return
     if (this.state.readOnly) {
       this.patchTab(tabKey, t => ({
         ...t,
@@ -2272,7 +2385,7 @@ export class AgentStore {
 
     this.patchTab(tabKey, t => ({
       ...t,
-      ui: { ...t.ui, submitting: true, operationError: undefined },
+      ui: { ...t.ui, submitting: true, backendSelectable: false, operationError: undefined },
     }))
 
     const flight = (async () => {
@@ -2347,7 +2460,7 @@ export class AgentStore {
   ): Promise<void> {
     this.patchTab(tabKey, t => ({
       ...t,
-      ui: { ...t.ui, submitting: true, operationError: undefined },
+      ui: { ...t.ui, submitting: true, backendSelectable: false, operationError: undefined },
     }))
     const flight = (async () => {
       try {
@@ -2383,7 +2496,7 @@ export class AgentStore {
     const existingFlight = this.submitFlights.get(tabKey)
     if (existingFlight) return existingFlight
     const tab = this.state.tabs[tabKey]
-    if (!tab?.binding) return
+    if (!tab?.binding || tab.ui.backendSwitching) return
     let validated: string | undefined
     try {
       validated = compactionInstructions(instructions)

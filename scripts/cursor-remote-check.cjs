@@ -10,8 +10,8 @@ module.exports = async function ({ host, controller, viewer, workspace, waitFor,
     assert.ok(result.rejected || result.value?.ok === false, 'v3 must refuse ' + method)
   }
   await waitFor(() => controller.eval(`Array.from(document.querySelectorAll('[data-control="backend"] option')).some(o=>o.value==='cursor')`), 'Cursor exposed by the remote host')
-  await controller.eval(`(()=>{const e=document.querySelector('[data-control="backend"]');e.value='cursor';e.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await waitFor(() => controller.eval(`document.querySelector('[data-control="backend"]').value==='cursor'&&!document.querySelector('.btn-new').disabled`), 'remote Cursor selected')
+  await controller.eval(`(()=>{const e=document.querySelector('.agent-backend-picker [data-control="backend"]');e.value='cursor';e.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+  await waitFor(() => controller.eval(`document.querySelector('.agent-backend-picker [data-control="backend"]').value==='cursor'&&!document.querySelector('.btn-new').disabled`), 'remote Cursor selected')
   await controller.eval(`document.querySelector('.btn-new').click()`)
   await waitFor(() => controller.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='cursor'&&!!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'remote Cursor consent warning')
   const id = await controller.eval(`document.querySelector('.session-tab.active').dataset.sessionId`), target = await H.target(controller, id)

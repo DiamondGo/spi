@@ -110,6 +110,7 @@ export function AgentInputBar({
     !tab.binding ||
     tab.healthMode !== 'active' ||
     tab.ui.submitting ||
+    tab.ui.backendSwitching ||
     safetyUnknown ||
     (transportStatus !== undefined && transportStatus !== 'healthy' && transportStatus !== 'connecting')
 
@@ -223,7 +224,7 @@ export function AgentInputBar({
   }
 
   async function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>): Promise<void> {
-    if (!imagesSupported || readOnly) return
+    if (!imagesSupported || readOnly || tab.ui.backendSwitching) return
     const items = e.clipboardData?.items
     if (!items) return
     // Collect synchronously: preventDefault after an await is ignored, so the text would paste too.
@@ -284,7 +285,7 @@ export function AgentInputBar({
           </span>
           <button
             type="button"
-            disabled={readOnly || tab.ui.acknowledgingConsent}
+            disabled={readOnly || tab.ui.acknowledgingConsent || tab.ui.backendSwitching}
             data-action="acknowledge-unprotected"
             onClick={() => void store.acknowledgeUnprotectedExecution(tab.key)}
           >
@@ -324,7 +325,7 @@ export function AgentInputBar({
             detail={modeDetail[tab.ui.sendMode]}
             icon={modeIcon}
             value={tab.ui.sendMode}
-            disabled={readOnly}
+            disabled={readOnly || tab.ui.backendSwitching}
             onChange={e => store.setSendMode(tab.key, e.target.value as AgentSendMode)}
           >
             <option value="normal">{t('普通排队（Outbox）')}</option>
@@ -352,7 +353,7 @@ export function AgentInputBar({
                 className={`terminal-toggle icon-button${terminalOpen ? ' active' : ''}`}
                 aria-label={t('打开当前会话终端')}
                 aria-pressed={terminalOpen}
-                disabled={readOnly || terminalOpening || tab.healthMode !== 'active'}
+                disabled={readOnly || terminalOpening || tab.healthMode !== 'active' || tab.ui.backendSwitching}
                 onClick={() => void store.toggleTerminal(tab.key)}
               >
                 <Icon name="terminal" />
@@ -366,7 +367,7 @@ export function AgentInputBar({
             ref={taRef}
             value={tab.ui.draft}
             rows={1}
-            disabled={readOnly || tab.healthMode === 'closing'}
+            disabled={readOnly || tab.healthMode === 'closing' || tab.ui.backendSwitching}
             placeholder={t('输入消息，@ 补全文件，/ 补全命令，粘贴图片，Enter 发送')}
             onChange={e => {
               store.setDraft(tab.key, e.target.value)
@@ -421,7 +422,7 @@ export function AgentInputBar({
               <button
                 type="button"
                 className="image-preview-remove"
-                disabled={readOnly}
+                disabled={readOnly || tab.ui.backendSwitching}
                 onClick={() =>
                   store.setPendingImages(tab.key, prev => prev.filter((_, j) => j !== i))
                 }

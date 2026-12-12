@@ -105,6 +105,16 @@ export function AgentTitleBar({
     return activeTab.ui.models.find(m => m.key === key)
   }, [snapshot?.state.selectedModelKey, activeTab])
 
+  const backends = store.getState().backends
+  const selectedBackend = backends.find(backend => backend.agentBackendId === activeTab?.agentBackendId)
+  const backendSwitching = Boolean(activeTab?.ui.backendSwitching)
+  const backendSelectable = Boolean(activeTab && store.canSelectBackend(activeTab.key))
+  const backendDetail = backendSwitching
+    ? t('正在切换后端…')
+    : backendSelectable
+      ? t('发送第一条消息前可以切换后端，草稿和附件会保留。')
+      : t('已开始的会话或历史会话不能切换后端。')
+
   const automation = snapshot?.automation
   const waitingApproval = snapshot?.state.execution === 'waiting-approval'
   const waitingFeedback = snapshot?.state.execution === 'waiting-feedback'
@@ -114,7 +124,7 @@ export function AgentTitleBar({
   const modelsSupported =
     snapshot?.capabilities.optional.models.level === 'supported' &&
     snapshot.state.compaction.status !== 'compacting' &&
-    isHealthyActive
+    isHealthyActive && !backendSwitching
 
   const statusText = !activeTab
     ? ''
@@ -217,6 +227,44 @@ export function AgentTitleBar({
             ))}
           </AgentTitleSelect>
 
+          <AgentTitleSelect
+            label={t('后端')}
+            text={selectedBackend?.label ?? activeTab.agentBackendId}
+            detail={backendDetail}
+            className="tb-backend"
+            value={activeTab.agentBackendId}
+            disabled={readOnly || !backendSelectable}
+            onChange={e => void store.selectBackend(activeTab.key, e.target.value)}
+          >
+            {!selectedBackend && <option value={activeTab.agentBackendId}>{activeTab.agentBackendId}</option>}
+            {backends.map(backend => (
+              <option
+                key={backend.agentBackendId}
+                value={backend.agentBackendId}
+                disabled={backend.availability?.status === 'unavailable' || !backend.profiles.length}
+              >
+                {backend.label}{backend.availability?.status === 'unavailable' ? ` (${t('不可用')})` : ''}
+              </option>
+            ))}
+          </AgentTitleSelect>
+
+          {snapshot.state.options.map(option => (
+            <AgentOptionControl
+              key={option.id}
+              option={option}
+              disabled={
+                readOnly ||
+                !option.editable ||
+                !isHealthyActive || backendSwitching ||
+                snapshot.capabilities.optional.options.level !== 'supported' ||
+                snapshot.state.compaction.status === 'compacting'
+              }
+              onChange={value => void store.setOption(activeTab.key, option.id, value)}
+            />
+          ))}
+
+          <AgentContextUsageControl key={activeTab.key} tab={activeTab} store={store} readOnly={readOnly || backendSwitching} />
+
           <label
             className={`tb-yolo${automation?.enabled ? ' enabled' : ''}${automation?.enabled && !automation.effective ? ' inactive' : ''}`}
             data-automation-enabled={String(Boolean(automation?.enabled))}
@@ -230,7 +278,7 @@ export function AgentTitleBar({
               aria-label="YOLO"
               data-control="yolo"
               checked={automation?.enabled ?? false}
-              disabled={readOnly || !automation?.available || yoloBusy || !isHealthyActive}
+              disabled={readOnly || !automation?.available || yoloBusy || !isHealthyActive || backendSwitching}
               onChange={e => void toggleYolo(e.target.checked)}
             />
             <span>
@@ -238,23 +286,6 @@ export function AgentTitleBar({
               {automation?.enabled && !automation.effective ? ` (${t('不可用')})` : ''}
             </span>
           </label>
-
-          {snapshot.state.options.map(option => (
-            <AgentOptionControl
-              key={option.id}
-              option={option}
-              disabled={
-                readOnly ||
-                !option.editable ||
-                !isHealthyActive ||
-                snapshot.capabilities.optional.options.level !== 'supported' ||
-                snapshot.state.compaction.status === 'compacting'
-              }
-              onChange={value => void store.setOption(activeTab.key, option.id, value)}
-            />
-          ))}
-
-          <AgentContextUsageControl key={activeTab.key} tab={activeTab} store={store} readOnly={readOnly} />
 
           <span
             className={`tb-field tb-status${waitingApproval || waitingFeedback ? ' waiting' : isRunning ? ' running' : ''}`}
@@ -269,7 +300,7 @@ export function AgentTitleBar({
           type="button"
           className="tb-btn tb-close-session"
           title={t('关闭当前会话')}
-          disabled={readOnly || activeTab.healthMode === 'recovering'}
+          disabled={readOnly || activeTab.healthMode === 'recovering' || backendSwitching}
           onClick={() => {
             const pendingCount = snapshot?.queue.items.length ?? 0
             if (

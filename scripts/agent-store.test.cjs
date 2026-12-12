@@ -597,6 +597,142 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       storeRemote.dispose()
     })
 
+    await check('new-session backend replacement preserves cwd, draft, attachments and tab position, but not model or consent', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const source = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'other-profile', cwd: '/new' })
+      const peer = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/peer' })
+      store.setActiveTab(source.key)
+      store.setDraft(source.key, 'unsent 中文')
+      const images = [{ mimeType: 'image/png', data: 'aW1hZ2U=' }]
+      store.setPendingImages(source.key, images)
+      await store.selectModel(source.key, 'fast')
+      store.patchTab(source.key, tab => ({ ...tab, ui: { ...tab.ui, unprotectedConsentGeneration: source.binding.generation } }))
+      assert.equal(store.canSelectBackend(source.key), true)
+      const next = await store.selectBackend(source.key, 'fixture-b')
+      assert.ok(next)
+      assert.equal(next.agentBackendId, 'fixture-b')
+      assert.equal(next.profileId, 'test-profile')
+      assert.equal(next.cwd, '/new')
+      assert.equal(next.ui.draft, 'unsent 中文')
+      assert.deepEqual(next.ui.pendingImages, images)
+      assert.equal(next.ui.unprotectedConsentGeneration, undefined)
+      assert.equal(next.snapshot.state.selectedModelKey, 'balanced')
+      assert.equal(next.snapshot.automation.enabled, false)
+      assert.equal(store.getState().tabs[source.key], undefined)
+      assert.deepEqual(store.getState().tabOrder, [next.key, peer.key])
+      assert.equal(store.getState().activeTabKey, next.key)
+      assert.equal(h.manager.listSessionBindings().some(b => b.sessionId === source.sessionId), false)
+      assert.equal(h.calls.some(c => Array.isArray(c) && c[0] === 'submit'), false)
+      // Cursor represents unsupported compaction as unknown, not idle.
+      h.sessionsById.get(next.sessionId).replaceCapabilities({ ...h.backendB.capabilities, optional: { ...h.backendB.capabilities.optional, compaction: { level: 'unsupported', scope: [], evidence: [] } } })
+      h.sessionsById.get(next.sessionId).setCompaction({ status: 'unknown' })
+      assert.equal(store.canSelectBackend(next.key), true)
+      assert.ok(await store.selectBackend(next.key, 'fixture-a'))
+      store.dispose()
+    })
+
+    await check('backend switching locks once sent or externally used; empty history and attached sessions stay locked', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/new' })
+      store.setDraft(tab.key, 'first message')
+      await store.submitDraft(tab.key)
+      assert.equal(store.canSelectBackend(tab.key), false)
+      h.sessionsById.get(tab.sessionId).settle('completed')
+      assert.equal(store.canSelectBackend(tab.key), false, 'settling never unlocks a used session')
+      assert.equal(await store.selectBackend(tab.key, 'fixture-b'), null)
+      const history = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/history', reference: { agentBackendId: 'fixture-a', profileId: 'test-profile', locator: 'urn:hist-1' } })
+      assert.equal(history.snapshot.messages.length, 0)
+      assert.equal(store.canSelectBackend(history.key), false)
+      const attached = await h.api.open({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/attached' })
+      const attachedTab = await store.attachBinding(attached.value)
+      assert.equal(store.canSelectBackend(attachedTab.key), false)
+      const external = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/external' })
+      await h.sessionsById.get(external.sessionId).submit({ id: 'outside', text: 'from another window' })
+      h.sessionsById.get(external.sessionId).settle('completed')
+      assert.equal(store.canSelectBackend(external.key), false)
+      store.dispose()
+    })
+
+    await check('backend switch failures preserve the source and drafts; concurrent switches and sends are blocked', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const source = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/new' })
+      store.setDraft(source.key, 'keep me')
+      const open = h.api.open
+      h.api.open = async () => ({ ok: false, error: { code: 'unavailable' } })
+      assert.equal(await store.selectBackend(source.key, 'fixture-b'), null)
+      assert.equal(store.getState().tabs[source.key].ui.draft, 'keep me')
+      assert.equal(store.canSelectBackend(source.key), true)
+      h.api.open = open
+      const subscribe = h.api.subscribe
+      h.api.subscribe = async target => {
+        if (target.sessionId !== source.sessionId) throw new Error('subscribe transport failure')
+        return subscribe(target)
+      }
+      assert.equal(await store.selectBackend(source.key, 'fixture-b'), null)
+      assert.deepEqual(store.getState().tabOrder, [source.key], 'a thrown subscribe cleans up its already-created tab')
+      assert.equal(h.manager.listSessionBindings().length, 1)
+      h.api.subscribe = subscribe
+      const gate = deferred()
+      h.api.open = async req => { await gate.promise; return open(req) }
+      const switching = store.selectBackend(source.key, 'fixture-b')
+      assert.equal(store.getState().tabs[source.key].ui.backendSwitching, true)
+      assert.equal(await store.selectBackend(source.key, 'fixture-b'), null)
+      await store.submitDraft(source.key)
+      assert.equal(h.calls.some(c => Array.isArray(c) && c[0] === 'submit'), false)
+      store.setDraft(source.key, 'latest unsent text')
+      gate.resolve()
+      const next = await switching
+      assert.equal(next.ui.draft, 'latest unsent text')
+      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'open' && c[1].agentBackendId === 'fixture-b').length, 2, 'one failed attach and one successful switch; concurrent switch was ignored')
+      // Closing the original fails: the replacement is cleaned up and no input is lost.
+      const close = h.api.close
+      h.api.close = target => target.sessionId === next.sessionId
+        ? Promise.resolve({ ok: false, error: { code: 'unavailable' } }) : close(target)
+      assert.equal(await store.selectBackend(next.key, 'fixture-a'), null)
+      assert.equal(store.getState().tabs[next.key].ui.draft, 'latest unsent text')
+      assert.deepEqual(store.getState().tabOrder, [next.key])
+      store.dispose()
+    })
+
+    await check('backend replacement rejects unavailable/read-only/disconnected requests and rechecks activity and focus after opening', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const source = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/new' })
+      const peer = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/peer' })
+      store.state = { ...store.state, readOnly: true }
+      assert.equal(await store.selectBackend(source.key, 'fixture-b'), null)
+      store.state = { ...store.state, readOnly: false, connected: false }
+      assert.equal(await store.selectBackend(source.key, 'fixture-b'), null)
+      store.state = { ...store.state, connected: true, backends: store.state.backends.map(b => b.agentBackendId === 'fixture-b' ? { ...b, availability: { status: 'unavailable' } } : b) }
+      assert.equal(await store.selectBackend(source.key, 'fixture-b'), null)
+      await store.refreshBackends()
+      const open = h.api.open, gate = deferred()
+      h.api.open = async req => { await gate.promise; return open(req) }
+      store.setActiveTab(source.key)
+      const switching = store.selectBackend(source.key, 'fixture-b')
+      store.setActiveTab(peer.key)
+      gate.resolve()
+      assert.ok(await switching)
+      assert.equal(store.getState().activeTabKey, peer.key, 'switching a background tab never steals focus')
+      const fresh = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/race' })
+      const gate2 = deferred()
+      h.api.open = async req => { await gate2.promise; return open(req) }
+      const racing = store.selectBackend(fresh.key, 'fixture-b')
+      await h.sessionsById.get(fresh.sessionId).submit({ id: 'outside', text: 'concurrent remote message' })
+      gate2.resolve()
+      assert.equal(await racing, null)
+      assert.ok(store.getState().tabs[fresh.key], 'a now-active source must not be closed')
+      assert.equal(store.getState().tabs[fresh.key].snapshot.messages.length, 1)
+      store.dispose()
+    })
+
     await check('ready remount attaches newly saved references with empty original restore items, blocks premature autosave and prefers live tabs over placeholders', async () => {
       const h=createHostHarness(),reference={agentBackendId:'fixture-a',profileId:'test-profile',locator:'urn:hist-1'}
       const opened=await h.api.open({agentBackendId:'fixture-a',profileId:'test-profile',cwd:'/work/one',reference});assert.ok(opened.ok)

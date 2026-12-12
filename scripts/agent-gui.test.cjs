@@ -643,6 +643,10 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.ok(healthyHtml.includes('data-automation-available="false"'))
       assert.ok(healthyHtml.includes('data-automation-effective="false"'))
       assert.ok(healthyHtml.includes('data-option-kind="unknown"'))
+      const header = healthyHtml.slice(healthyHtml.indexOf('<header'), healthyHtml.indexOf('</header>'))
+      assert.match(header, /<select[^>]*data-control="backend"[^>]*disabled=""/)
+      assert.ok(header.indexOf('data-control="model"') < header.indexOf('data-control="backend"'))
+      assert.ok(header.indexOf('data-control="context"') < header.indexOf('data-control="yolo"'))
       assert.ok(healthyHtml.includes('OpaqueSetting: native-readonly-val'))
       assert.ok(!healthyHtml.includes('data-action="recover-session"'), 'healthy session must not show fault buttons')
       assert.ok(!healthyHtml.includes('data-error-notice="true"'))
@@ -679,6 +683,30 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.ok(failedHtml.includes('data-consent-required="unprotected-execution"'))
       assert.ok(failedHtml.includes('无法确认是否已交付'))
       failedStore.dispose()
+    })
+
+    await check('title bar backend picker enables only fresh empty sessions and disables unavailable choices and switching sends', async () => {
+      const ports = makePorts()
+      const { store, key } = await seedStoreWithTab(AgentStore, ports)
+      store.state = { ...store.state, backends: [
+        { agentBackendId: 'fixture-memory', label: 'Fixture', profiles: [{ id: 'test-profile', label: 'Default' }], availability: { status: 'available' } },
+        { agentBackendId: 'cursor', label: 'Cursor CLI', profiles: [{ id: 'default', label: 'Cursor' }], availability: { status: 'unavailable' } },
+      ] }
+      store.patchTab(key, tab => ({ ...tab, ui: { ...tab.ui, backendSelectable: true } }))
+      const render = () => renderToStaticMarkup(React.createElement(AgentApp, { ports, store, initialSettings: { theme: 'dark', language: 'en', confirmOnExit: true } }))
+      let html = render()
+      const picker = html.match(/<select[^>]*data-control="backend"[^>]*>[\s\S]*?<\/select>/)[0]
+      assert.ok(!picker.slice(0, picker.indexOf('>')).includes('disabled'))
+      assert.match(picker, /<option value="cursor" disabled="">Cursor CLI \(Unavailable\)<\/option>/)
+      assert.ok(!html.includes('发送第一条消息前'), 'backend help is translated in English')
+      store.patchTab(key, tab => ({ ...tab, ui: { ...tab.ui, backendSwitching: true } }))
+      html = render()
+      assert.match(html, /<select[^>]*data-control="backend"[^>]*disabled=""/)
+      assert.ok(html.includes('Switching backend'))
+      assert.match(html, /<button[^>]*class="btn-send icon-button"[^>]*disabled=""/)
+      assert.match(html, /<textarea[^>]*disabled=""/)
+      assert.match(html, /<button[^>]*class="session-tab-close"[^>]*disabled=""/)
+      store.dispose()
     })
 
     await check('a refusal blocked by another session names that tab, or says another open session when it has no tab', async () => {

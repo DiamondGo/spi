@@ -157,8 +157,8 @@ function descendants(pid){try{
     assert.equal(await evaluate('document.querySelector(".session-tab.active").dataset.sessionId'),firstId)
     console.log('PASS second-instance cwd forwarding reuses one real pi/session')
     if(process.env.SPI_ASSERT_WORKSPACE_UI==='1'){
-      const features=await evaluate(`({api:['submit','snapshot','editMessage','updateMessage','cancelMessage','setAutomation'].every(k=>typeof window.spi.agent[k]==='function'),legacy:typeof window.spi.getPermissions==='function',toggle:document.querySelectorAll('input[aria-label="YOLO"]').length,divider:!!document.querySelector('.sidebar-resizer[role="separator"]'),selectors:document.querySelectorAll('.tb-details select').length})`)
-      assert.deepEqual(features,{api:true,legacy:false,toggle:1,divider:true,selectors:2})
+      const features=await evaluate(`({api:['submit','snapshot','editMessage','updateMessage','cancelMessage','setAutomation'].every(k=>typeof window.spi.agent[k]==='function'),legacy:typeof window.spi.getPermissions==='function',toggle:document.querySelectorAll('input[aria-label="YOLO"]').length,divider:!!document.querySelector('.sidebar-resizer[role="separator"]'),selectors:Array.from(document.querySelectorAll('.tb-details select'),select=>select.dataset.control)})`)
+      assert.deepEqual(features,{api:true,legacy:false,toggle:1,divider:true,selectors:['model','backend','thinking']})
       const state=await evaluate(`(async()=>{const api=window.spi.agent,r=await api.list();if(!r.ok)throw Error(r.error.code);const b=r.value.find(b=>b.sessionId===${JSON.stringify(firstId)});return api.snapshot({sessionId:b.sessionId,generation:b.generation})})()`)
       assert.equal(state.ok,true);assert.ok(Array.isArray(state.value.queue.items))
       console.log('PASS packaged editable-outbox APIs, YOLO switch and resizable-sidebar UI (not legacy queue-only UI)')

@@ -56,7 +56,7 @@
 
 **前一版桌面/npm 0.1.4 的干净安装验收：** 两个 Linux 原生架构均通过安装后验收；两个全新非 root x64 容器分别从公开 registry 安装固定版本和 latest，约 7 分钟完成，并通过新增的 9 项缺失桌面 Node/手动设置会话检查、8 项工作区/消息缓冲区检查，以及 GUI/PTY/Pi RPC、图标/桌面入口归属、单实例和启用中的 renderer sandbox 验证。[百分比、慢速下载和续传修复](docs/downloads.md) 仍保留。没有挂载主机凭据、配置或应用二进制；旧版本资源未覆盖。
 
-**桌面版 [0.5.1 已在 GitHub 公开](https://github.com/DiamondGo/spi/releases/tag/v0.5.1)**，四平台原生门禁及全部 11 个附件匿名校验通过。已有用户可在设置中检查更新或使用 `spi update`，新安装可使用下方版本绑定脚本。**同版本 npm 0.5.1 仍待维护者重新认证（E401）；2026-12-12 查询 npm latest 仍为 0.4.0。**重新安装旧 npm 包不会获得 0.5.1。安装不会热更新已有窗口，请先保存未发送文字再确认重启；历史、认证及偏好设置保留。[发布验收](docs/verification.md)。
+**桌面版 [0.5.1 已在 GitHub 公开](https://github.com/DiamondGo/spi/releases/tag/v0.5.1)**，四平台原生门禁及全部 11 个附件匿名校验通过。已有用户可在设置中检查更新或使用 `spi update`，新安装可使用下方版本绑定脚本。**同版本 npm `spi-agent-gui@0.5.1` 已公开，latest 为 0.5.1；包内容及固定版本／latest 的隔离 Pi 安装均已验收。**重新安装旧 npm 包不会获得 0.5.1。安装不会热更新已有窗口，请先保存未发送文字再确认重启；历史、认证及偏好设置保留。[发布验收](docs/verification.md)。
 
 运行时／构建工具使用 Electron 45.2.3 和 electron-builder 26.18.0。0.5.1 准备时完整审计为 **0 high / 0 critical、13 moderate**：上游已撤回 picomatch 通告 GHSA-fc5q-39xc-vjpf（2026-11-19），0.3.3／0.3.4 构建期例外已移除，任何 high/critical 发现现在对所有版本都阻断；各运行包／安装器仍须证明构建期模块未进入产物。详见 [0.3.5 安全说明](docs/releases/0.3.5.md)。
 
@@ -85,7 +85,7 @@ pi install npm:spi-agent-gui
 spi
 ```
 
-npm 仍是受支持的首次安装入口，但 **0.5.1 发布尚待 npm 重新认证**；上面的无版本命令目前选择 npm latest 0.4.0。现在安装／升级 0.5.1 请使用已验收的 GitHub 脚本或应用内／CLI 更新。同版本轻量 npm 载荷已准备，公开 metadata、包内容和干净 Pi 安装验收前不宣称完成。[发布渠道规则](docs/releasing.md)。
+**npm `spi-agent-gui@0.5.1` 已公开，latest 为 0.5.1。**公开七文件包与审核 tarball 逐字节一致；固定版本 `pi install npm:spi-agent-gui@0.5.1` 和上面的无版本命令均在独立 Linux x64 临时配置中通过，包含实际下载运行包的 GUI／PTY／Pi 回环与 sandbox 验收。应用内／CLI 后续更新仍以 GitHub 为主。[发布渠道规则](docs/releasing.md)。
 
 可验证的个人安装会下载与 npm 包版本匹配的桌面运行包，并尽量把 `spi` 放到 PATH 中 Pi 启动器旁边。扩展加载时不会启动 GUI。可手动运行 `/spi` 打开当前项目，或 `/spi-install` 安装；不会接管正在运行的 TUI 会话。
 

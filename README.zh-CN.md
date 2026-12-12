@@ -4,7 +4,7 @@
 
 **sPi（Simple Pi Agent GUI）** 是基于 Electron + React 的 **Pi Coding Agent 桌面客户端**。每个打开的会话使用独立 Pi RPC 子进程，沿用用户的模型、认证、skills 和扩展。
 
-> **0.5.2（待发布）：**[模型旁新增新会话 backend 选择，YOLO 移至用量右侧](docs/releases/0.5.2.md)。全新会话首次发送前可切换 Pi／Cursor CLI，保留草稿和附件；已使用／历史会话锁定。临时同步／就绪异常恢复后可重试，取消切换会显示原因。新版本发布门禁完成前，已验证的 GitHub／npm 正式版仍为 **0.5.1**。[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)保持不变。
+> **0.5.2（GitHub 已公开，npm 待审批）：**[模型旁新增新会话 backend 选择，YOLO 移至用量右侧](docs/releases/0.5.2.md)。全新会话首次发送前可切换 Pi／Cursor CLI，保留草稿和附件；已使用／历史会话锁定。临时同步／就绪异常恢复后可重试，取消切换会显示原因。GitHub 四平台原生门禁及匿名附件校验已通过；npm 0.5.2 已 staged 待维护者审批，npm latest 暂仍为 0.5.1。[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)保持不变。
 
 > **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI，发送前明确确认无保护执行风险；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
 
@@ -56,9 +56,9 @@
 
 **前一版桌面/npm 0.1.4 的干净安装验收：** 两个 Linux 原生架构均通过安装后验收；两个全新非 root x64 容器分别从公开 registry 安装固定版本和 latest，约 7 分钟完成，并通过新增的 9 项缺失桌面 Node/手动设置会话检查、8 项工作区/消息缓冲区检查，以及 GUI/PTY/Pi RPC、图标/桌面入口归属、单实例和启用中的 renderer sandbox 验证。[百分比、慢速下载和续传修复](docs/downloads.md) 仍保留。没有挂载主机凭据、配置或应用二进制；旧版本资源未覆盖。
 
-**桌面版 [0.5.1 已在 GitHub 公开](https://github.com/DiamondGo/spi/releases/tag/v0.5.1)**，四平台原生门禁及全部 11 个附件匿名校验通过。已有用户可在设置中检查更新或使用 `spi update`，新安装可使用下方版本绑定脚本。**同版本 npm `spi-agent-gui@0.5.1` 已公开，latest 为 0.5.1；包内容及固定版本／latest 的隔离 Pi 安装均已验收。**重新安装旧 npm 包不会获得 0.5.1。安装不会热更新已有窗口，请先保存未发送文字再确认重启；历史、认证及偏好设置保留。[发布验收](docs/verification.md)。
+**桌面版 [0.5.2 已在 GitHub 公开](https://github.com/DiamondGo/spi/releases/tag/v0.5.2)**，四平台原生门禁及全部 11 个附件匿名校验通过，隔离公开安装也通过下载后 GUI／PTY／Pi 回环和 sandbox 检查。已有用户可在设置中检查更新或使用 `spi update`，新安装可使用下方版本绑定脚本。**同版本 npm `spi-agent-gui@0.5.2` 已 staged，待维护者审批及公开安装验证；npm latest 暂仍为 0.5.1。**安装不会热更新已有窗口，请先保存未发送文字再确认重启；历史、认证及偏好设置保留。[发布验收与补充测试限制](docs/verification.md)。
 
-运行时／构建工具使用 Electron 45.2.3 和 electron-builder 26.18.0。0.5.1 准备时完整审计为 **0 high / 0 critical、13 moderate**：上游已撤回 picomatch 通告 GHSA-fc5q-39xc-vjpf（2026-11-19），0.3.3／0.3.4 构建期例外已移除，任何 high/critical 发现现在对所有版本都阻断；各运行包／安装器仍须证明构建期模块未进入产物。详见 [0.3.5 安全说明](docs/releases/0.3.5.md)。
+运行时／构建工具使用 Electron 45.2.3 和 electron-builder 26.18.0。0.5.2 准备时完整审计为 **0 high / 0 critical、13 moderate**：上游已撤回 picomatch 通告 GHSA-fc5q-39xc-vjpf（2026-11-19），0.3.3／0.3.4 构建期例外已移除，任何 high/critical 发现现在对所有版本都阻断；各运行包／安装器仍须证明构建期模块未进入产物。详见 [0.3.5 安全说明](docs/releases/0.3.5.md)。
 
 **0.3.2 的 GitHub 安装／更新目标为 Linux x64／ARM64、macOS Apple Silicon／Intel**，由四个平台的原生构建和完整默认清单共同把关；Windows 暂不发布。旧 npm 包和历史 Linux-only 清单保持不可变，下面的历史 Mac 下载不改写旧版本资源。Linux 要求图形桌面、系统 Electron 依赖、归档记录的 glibc 基线及可用的 Chromium sandbox。Ubuntu 24+ 的 AppArmor 策略可能需要管理员允许应用创建 user namespace；安装器不会关闭 sandbox 或修改主机安全策略。Windows/macOS 默认没有发行商签名/公证（macOS 为 ad-hoc 签名），可能出现系统警告，不应关闭系统保护来绕过。
 
@@ -68,12 +68,12 @@
 
 ## 安装
 
-### GitHub 安装脚本，桌面版 0.5.1
+### GitHub 安装脚本，桌面版 0.5.2
 
 ```bash
-curl -fL https://github.com/DiamondGo/spi/releases/download/v0.5.1/install.sh -o /tmp/spi-install-0.5.1.sh
+curl -fL https://github.com/DiamondGo/spi/releases/download/v0.5.2/install.sh -o /tmp/spi-install-0.5.2.sh
 # 先检查下载的脚本，再执行：
-bash /tmp/spi-install-0.5.1.sh --version 0.5.1
+bash /tmp/spi-install-0.5.2.sh --version 0.5.2
 ```
 
 保存草稿并退出旧窗口，再使用安装器打印的启动命令（通常是 `spi`）。这会绕开 npm，替换旧 0.3.1 的 HTTP-415 启动器；后续可使用 GUI 更新或 `spi update`。
@@ -85,7 +85,7 @@ pi install npm:spi-agent-gui
 spi
 ```
 
-**npm `spi-agent-gui@0.5.1` 已公开，latest 为 0.5.1。**公开七文件包与审核 tarball 逐字节一致；固定版本 `pi install npm:spi-agent-gui@0.5.1` 和上面的无版本命令均在独立 Linux x64 临时配置中通过，包含实际下载运行包的 GUI／PTY／Pi 回环与 sandbox 验收。应用内／CLI 后续更新仍以 GitHub 为主。[发布渠道规则](docs/releasing.md)。
+**npm latest 暂仍为 0.5.1；`spi-agent-gui@0.5.2` 已 staged，尚未公开。**此前 0.5.1 包内容及固定版本／latest 隔离 Pi 安装已验收。0.5.2 的七文件审核包与已验证的 GitHub 安装器一致，仍待维护者审批、公开载荷及固定版本／latest 干净 Pi 安装验收；现在需要桌面 0.5.2 请使用上方 GitHub 入口。[发布渠道规则](docs/releasing.md)。
 
 可验证的个人安装会下载与 npm 包版本匹配的桌面运行包，并尽量把 `spi` 放到 PATH 中 Pi 启动器旁边。扩展加载时不会启动 GUI。可手动运行 `/spi` 打开当前项目，或 `/spi-install` 安装；不会接管正在运行的 TUI 会话。
 

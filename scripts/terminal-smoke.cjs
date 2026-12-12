@@ -32,11 +32,11 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
   try {
     a=(await H.agent(app,'list'))[0].sessionId
     assert.equal(await evaluate(`document.querySelectorAll('.input-options select').length`),1)
-    assert.equal(await evaluate(`document.querySelectorAll('.tb-details select').length`),2)
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.tb-details select'),select=>select.dataset.control)`),['model','backend','thinking'])
     assert.equal(await evaluate(`document.querySelectorAll('.tb-yolo input[role="switch"]').length`),1)
     assert.equal(await evaluate(`!!document.querySelector('.permissions,.permission-settings')`),false)
     assert.equal((await H.agent(app,'snapshot',await H.target(app,a))).automation.enabled,false)
-    pass('composer has delivery/terminal controls; header has only model/thinking selectors and the YOLO switch')
+    pass('composer has delivery/terminal controls; header has model/backend/thinking selectors and the YOLO switch')
 
     await fill(app,'SPI_TERMINAL_DRAFT_A')
     const first=await open(a)

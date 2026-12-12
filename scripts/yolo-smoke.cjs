@@ -10,12 +10,12 @@ module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,profi
   const toggle=async enabled=>{await waitFor(async()=>{const current=(await snapshot()).sessions[id].enabled;return evaluate(`(()=>{const e=document.querySelector('input[data-control="yolo"]');return e&&!e.disabled&&e.checked===${current}})()`)},'YOLO control ready');await evaluate(`(()=>{const e=document.querySelector('input[data-control="yolo"]');if(e.checked!==${enabled})e.click()})()`);await waitFor(async()=>(await snapshot()).sessions[id].enabled===enabled&&await evaluate(`document.querySelector('input[data-control="yolo"]').checked===${enabled}`),'YOLO synchronized')}
   const capture=async name=>{const image=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,name+'.png'),Buffer.from(image.data,'base64'))}
   assert.deepEqual((await snapshot()).sessions[id],{enabled:false,ready:true})
-  assert.equal(await evaluate(`document.querySelectorAll('.tb-details select').length`),2)
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.tb-details select'),select=>select.dataset.control)`),['model','backend','thinking'])
   assert.equal(await evaluate(`document.querySelectorAll('.tb-yolo input[role="switch"]').length`),1)
   assert.equal(await evaluate(`document.querySelector('.tb-yolo').textContent.trim()`),'YOLO')
   assert.equal(await evaluate(`!!document.querySelector('[data-control="permission"],.permissions,.permission-request')`),false)
   assert.equal(await evaluate(`typeof window.spi.getPermissions`),'undefined')
-  pass('header has two selectors and one unchecked YOLO switch, without the old Permissions API/panel')
+  pass('header has model/backend/thinking selectors and one unchecked YOLO switch, without the old Permissions API/panel')
 
   await H.selectModel(app,id)
   const normal=path.join(workspace,'normal-pi-approved.txt')

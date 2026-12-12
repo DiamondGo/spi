@@ -1,11 +1,12 @@
 # Cursor CLI backend / Cursor 命令行后端
 
-Status: initial source implementation, **not part of the published 0.4.3 packages**.
-Pi remains available and is still the first/default backend. No Cursor binary is
+Status: initial CLI integration included starting with **0.5.0** (not in 0.4.3).
+Pi remains the first/default backend. Real Cursor-provider inference is still
+unverified; native/fixture tests do not substitute for it. No Cursor binary is
 bundled, installed or upgraded by sPi.
 
-状态：首轮源码接入，**尚未包含在已发布的 0.4.3 安装包中**。Pi 保留且仍为默认
-后端；sPi 不安装、升级或附带 Cursor CLI。
+状态：首轮 CLI 接入，从 **0.5.0** 起包含（0.4.3 不含）。Pi 仍为默认后端；真实
+Cursor 服务端模型请求仍未验收，原生／夹具测试不能替代；sPi 不安装、升级或附带 CLI。
 
 ## Usage / 使用
 
@@ -37,8 +38,8 @@ Discovery checks PATH (preferring the unambiguous `cursor-agent` name) and
 `--version`, and pins an executable identity plus the prompt route. The chat
 entry must advertise the prompt action without a subcommand tree; missing or
 unexpected help fails closed, with no fallback to the root prompt parser.
-A removed/replaced launcher fails closed for an existing session; reopening
-allows fresh discovery. No manual Cursor executable-path setting is provided in
+A removed/replaced launcher triggers fresh discovery before sending or listing
+models; failed rediscovery fails closed without starting a task. No manual Cursor executable-path setting is provided in
 this initial implementation. Discovery may execute an unrelated executable's
 `--help` when falling back to the generic `agent` name before it can reject the
 brand. Real paths are deduplicated within a probe and failed discovery is cached
@@ -145,13 +146,13 @@ Cursor model.
 
 ## First-turn failure / 首轮失败限制
 
-If the first task exits without an observed native chat ID, the session remains
-fenced (`exited`), including an initial authentication failure or early Stop.
-After resolving Cursor login/trust, close the tab and open a fresh Cursor
-session. The lack of `init` alone is not treated as proof that no native chat or
-side effect was created; there is no automatic retry/replay or inferred recovery.
-This conservative first-turn UX limitation remains known, not silently relaxed
-using a stderr authentication-text heuristic.
+If the first task exits without an observed native chat ID and without an owned
+Stop/resource-limit stop, the session remains fenced (`exited`), including an
+initial authentication failure. After resolving Cursor login/trust, close the
+tab and open a fresh Cursor session. An owned Stop before `init` permits a later
+explicit send to start a new chat, but does not claim that no side effect or
+external tool exists. There is no automatic retry/replay or inferred recovery,
+and no stderr authentication-text heuristic.
 
 ## Evidence / 验证
 

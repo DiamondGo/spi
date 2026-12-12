@@ -21,7 +21,7 @@
 
 ## 保留的安全边界与取舍
 
-- 心跳使用普通 remote.ping RPC，旧版的 unknown-method 响应也算存活；持续收到大消息的部分加密帧、以及已完成的业务帧发送也算传输进展；心跳自身的发送量不续命。
+- 心跳使用普通 remote.ping RPC，旧版的 unknown-method 响应及入站部分加密帧也算存活。只有 ping 仍排在业务消息后、尚未开始写出时，业务帧发送进展才可延长探测；ping 到达发送队首后只认入站进展，持续小事件不替死连接续命。
 - RPC 默认总上限 10 分钟，可按调用设置，硬上限 1 小时。已开始执行的写请求超时仍是结果不确定，绝不自动重放。
 - 明确撤销通知仅在可以安全发送时尝试发送。若撤销时有消息正在发送，立即断开，不能为解释断线而继续泄漏剩余分片。
 - 设备离线期间被撤销、或消息中途撤销导致立即断开时，客户端缺少受认证的撤销证明，会继续重连并提示可能原因，不擅自删除配对。
@@ -42,10 +42,16 @@
 - `npx tsc --noEmit -p tsconfig.agent-tests.json`
 - `npm run test:agent`（包括新增 Pi/编排/Cursor/渲染/v3 回归）
 - `npm run build` 后 `npm run test:agent-built`
-- `npm run test:remote`（30 项，带完成标记与总超时，防止未引用计时器造成提前退出）
+- `npm run test:remote`（34 项，含持续小事件黑洞、大快照排队、关闭心跳后的重连接替；带完成标记与总超时，防止未引用计时器造成提前退出）
 - `npm run test:app-updates`、`npm run test:settings`、`npm run test:terminal`
 - `npm run test:launch`、`npm run test:sessions`、`npm run test:installer`、`npm run test:security`
 
 当前机器 32 MiB RPC 帧实测约 77 ms；仅移动搜索起点仍约 4.2 秒，因此测试还要求只搜索当前数据块，不能用拼接字符串假装增量解析。
 
-`npm run test:agent-gui-smoke` 因环境没有 Xvfb 而无法启动；没有使用共享桌面回退。组件/Store 测试已通过，但不代替真实桌面交互验收。Windows/macOS 分支有平台向量/模拟验证，未在对应原生操作系统上验收。
+评审修复初轮的 `npm run test:agent-gui-smoke` 因默认路径没有 Xvfb 而无法启动，没有使用共享桌面回退。0.5.0 发布准备通过 `SPI_XVFB_BINARY` 指定私有显示，Cursor 本地／远程 GUI、通用 Agent GUI（含真实 PTY）和 Pi 审批 GUI 均通过，完整类型／Agent／构建产物／发布配套回归也通过；日志在本地 `.pi/verification/release-0.5.0/`。组件/Store 测试本身不代替真实桌面交互。Windows/macOS 分支本地仅有平台向量/模拟验证，不能冒充后续原生发布门禁结果。
+
+## 后续 P3 与发布边界
+
+- Cursor 模型查询也会在 CLI 自更新后刷新启动器，不必先发送消息。
+- 文件补全合并同目录的进行中读取，保留 UI ticket 失效检查、按目录缓存与失败重试。
+- 本地监听器仍把全部启动后 `error` 视为致命失败，`EMFILE` 等暂时 accept 错误可能断开现有远程设备并重启监听；接受为已知 P3，不宣称修复。

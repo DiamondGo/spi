@@ -4,9 +4,9 @@
 
 **sPi (Simple Pi Agent GUI)** is an Electron + React desktop client for your existing **Pi Coding Agent**. Each open session runs an independent Pi RPC process and reuses your Pi models, authentication, skills and extensions.
 
-> **0.4.3:** [Smoother long streaming replies and approval prompts placed below their own tool executions](docs/releases/0.4.3.md). This patch keeps the [standard Agent workspace, state file and remote protocol v3 introduced in 0.4.0](docs/releases/0.4.0.md). Pi remains the only production backend. See the [current interface/permission/evidence audit](docs/history/m3-interface-audit.md), [configuration/migration](docs/configuration.md) and [technical verification](docs/history/m3-step8-verification.md).
+> **0.5.0:** [Cursor CLI backend and reliability fixes](docs/releases/0.5.0.md). Pi remains the default; the [standard Agent workspace, state file and remote v3 protocol](docs/releases/0.4.0.md) are retained. This release also fixes silent remote disconnect detection during streaming, session recovery/Stop edge cases, ANSI output and file completion. See [configuration/migration](docs/configuration.md) and [review fixes](docs/review-fixes.md).
 
-> **Unreleased source work:** [Cursor CLI backend](docs/cursor-backend.md) is now registered alongside Pi. It uses Cursor's native headless CLI, requires explicit unprotected-execution consent and does not enable YOLO or bypass Cursor permissions. This is not included in the published 0.4.3 packages; real Cursor-provider and additional-platform acceptance remain pending.
+> **Cursor safety boundary:** The [Cursor CLI backend](docs/cursor-backend.md) requires your own installed/authenticated CLI and explicit unprotected-execution consent. It has no sPi per-tool approval channel, does not enable YOLO or bypass Cursor permissions, and Stop cannot confirm that external tools have ended. Paired remote controllers can confirm execution on the host. Synthetic CLI/GUI tests do not establish real Cursor-provider acceptance.
 
 ## Features
 

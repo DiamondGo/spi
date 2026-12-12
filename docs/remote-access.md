@@ -20,7 +20,7 @@
 
 **Summary (English).** Remote access lets one sPi desktop open a window onto another sPi host behind NAT/firewalls, relayed through Microsoft Dev Tunnels and end-to-end encrypted by sPi itself. **It requires the GitHub CLI (`gh`) to be installed and signed in to the same GitHub account on both machines.** Dev Tunnels rejects GitHub tokens issued to third-party OAuth Apps (`invalid_token`), but accepted the token from `gh auth token` in our tests. sPi reads that token on demand, keeps it in memory only and sends it only to the Dev Tunnels management/relay service. Local sessions do not need a GitHub account, `gh` or Dev Tunnels. From 0.3.2, desktop version checks contact the public GitHub release API without credentials.
 
-## 未发布源码：连接存活检测与已知限制
+## 连接存活检测与已知限制（0.5.0）
 
 - 周期心跳默认在 15 秒没有入站进展后发起探测，以 45 秒静默超时判断死连接；同设备重连还会对旧连接发起静默超时不超过 5 秒的探测（ping 排队期间可被业务发送进展延长）。入站进展包括尚未收齐的加密帧，不要求先收到完整业务消息或 ping 回复。
 - 成功写入本地缓冲区不代表对端在线。只有 ping 仍排在业务消息后、尚未开始写出时，业务帧的发送进展才可延长探测，避免健康连接在发送大快照时被误断开；ping 到达发送队首后，只认入站进展。持续推送小型流式事件不能替死连接续命。

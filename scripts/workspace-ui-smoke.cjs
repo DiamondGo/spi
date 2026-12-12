@@ -1,9 +1,10 @@
 const H = require('./agent-smoke-helpers.cjs')
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 module.exports=async function({app,launch,stop,waitFor,pass,fill,workspace,artifacts,hashes,before}){
- const evaluate=e=>app.eval(e),state=()=>H.automationSessions(app)
+ const evaluate=e=>app.eval(e),state=()=>waitFor(()=>H.pollAutomationSessions(app),'readable automation sessions')
  let id=Object.keys((await state()).sessions)[0]
- const queue=async()=> (await H.snapshot(app,id)).queue
+ // Snapshot boundaries can transiently reject reads while queued work starts; never retry writes.
+ const queue=async()=> (await waitFor(()=>H.pollSnapshot(app,id),'readable queue snapshot')).queue
  const snap=async name=>{const image=await app.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,name+'.png'),Buffer.from(image.data,'base64'))}
  const send=async value=>{await fill(app,JSON.stringify(value));await waitFor(()=>evaluate('!document.querySelector(".btn-send").disabled'),'send ready');await evaluate('document.querySelector(".btn-send").click()')}
  const row=id=>'.pending-message[data-message-id="'+id+'"]'

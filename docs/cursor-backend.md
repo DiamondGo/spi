@@ -1,11 +1,12 @@
 # Cursor CLI backend / Cursor 命令行后端
 
-Status: initial CLI integration included starting with **0.5.0** (not in 0.4.3).
+Status: initial CLI integration included starting with **0.5.1** (not in 0.4.3;
+0.5.0 was an unpublished candidate).
 Pi remains the first/default backend. Real Cursor-provider inference is still
 unverified; native/fixture tests do not substitute for it. No Cursor binary is
 bundled, installed or upgraded by sPi.
 
-状态：首轮 CLI 接入，从 **0.5.0** 起包含（0.4.3 不含）。Pi 仍为默认后端；真实
+状态：首轮 CLI 接入，从 **0.5.1** 起包含（0.4.3 不含，0.5.0 为未发布候选）。Pi 仍为默认后端；真实
 Cursor 服务端模型请求仍未验收，原生／夹具测试不能替代；sPi 不安装、升级或附带 CLI。
 
 ## Usage / 使用

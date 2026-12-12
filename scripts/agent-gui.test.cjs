@@ -379,6 +379,30 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.equal(calls.length, 6)
     })
 
+    await check('queue GUI snapshot polling only waits for snapshot conflict, not list conflict or unavailable', async () => {
+      const H = require('./agent-smoke-helpers.cjs')
+      let failure = 'snapshot: conflict', reads = []
+      const expected = { queue: { items: [], paused: false } }
+      const page = { eval: async expression => {
+        const method = expression.includes('["list"]') ? 'list' : 'snapshot'
+        reads.push(method)
+        assert.ok(expression.includes('["' + method + '"]'), 'only read-only methods may be polled')
+        if (failure?.startsWith(method + ':')) throw Error('Agent smoke agent.' + failure)
+        return method === 'list' ? [{ sessionId: 's', generation: 1 }] : expected
+      } }
+      assert.equal(await H.pollSnapshot(page, 's'), null)
+      failure = null
+      assert.equal(await H.pollSnapshot(page, 's'), expected)
+      failure = 'snapshot: unavailable'
+      await assert.rejects(H.pollSnapshot(page, 's'), /snapshot: unavailable/)
+      failure = 'list: conflict'
+      await assert.rejects(H.pollSnapshot(page, 's'), /list: conflict/)
+      assert.deepEqual(reads, ['list', 'snapshot', 'list', 'snapshot', 'list', 'snapshot', 'list'])
+      const workspace = fs.readFileSync(path.join(root, 'scripts/workspace-ui-smoke.cjs'), 'utf8')
+      assert.match(workspace, /state=\(\)=>waitFor\(\(\)=>H\.pollAutomationSessions/)
+      assert.match(workspace, /const queue=async\(\)=> \(await waitFor\(\(\)=>H\.pollSnapshot/)
+    })
+
     await check('owned notification codes localize independently of fallback text and legacy native notes remain readable', () => {
       const note = { id: 'notice', level: 'warning', code: 'cursor-stop-unconfirmed', message: 'OLDER_PEER_FALLBACK' }
       assert.ok(localizeAgentNotification(note, 'zh').includes('尚未确认外部工具'))

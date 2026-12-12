@@ -4,7 +4,7 @@
 
 **sPi（Simple Pi Agent GUI）** 是基于 Electron + React 的 **Pi Coding Agent 桌面客户端**。每个打开的会话使用独立 Pi RPC 子进程，沿用用户的模型、认证、skills 和扩展。
 
-> **0.5.0：**[新增 Cursor CLI 后端并修复可靠性问题](docs/releases/0.5.0.md)。Pi 仍为默认后端，保留[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)。本版同时修复流式输出中的远程静默断线检测、会话恢复／Stop 边界、ANSI 显示和文件补全。见[配置与迁移](docs/configuration.md)及[评审修复记录](docs/review-fixes.md)。
+> **0.5.1：**[新增 Cursor CLI 后端并修复可靠性问题](docs/releases/0.5.1.md)。Pi 仍为默认后端，保留[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)。本版同时修复流式输出中的远程静默断线检测、会话恢复／Stop 边界、ANSI 显示和文件补全。见[配置与迁移](docs/configuration.md)及[评审修复记录](docs/review-fixes.md)。
 
 > **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI，发送前明确确认无保护执行风险；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
 

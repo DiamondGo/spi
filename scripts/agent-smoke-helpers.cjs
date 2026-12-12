@@ -14,7 +14,7 @@ async function target(page, id) { const row = await binding(page, id); return { 
 async function snapshot(page, id) { return agent(page, 'snapshot', await target(page, id)) }
 /** For waitFor polling: a read during an active task may answer `conflict` by design, which means "not yet". */
 async function pollSnapshot(page, id) {
-  try { return await snapshot(page, id) } catch (error) { if (/: conflict\b/.test(String(error?.message ?? error))) return null; throw error }
+  try { return await snapshot(page, id) } catch (error) { if (/Agent smoke agent.snapshot: conflict\b/.test(String(error?.message ?? error))) return null; throw error }
 }
 async function terminal(page, method, id, fields = {}) { return call(page, 'agentTerminal', method, { target: await target(page, id), ...fields }) }
 async function terminalWrite(page, info, data) {

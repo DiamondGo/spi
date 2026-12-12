@@ -4,7 +4,7 @@
 
 **sPi (Simple Pi Agent GUI)** is an Electron + React desktop client for your existing **Pi Coding Agent**. Each open session runs an independent Pi RPC process and reuses your Pi models, authentication, skills and extensions.
 
-> **0.5.0:** [Cursor CLI backend and reliability fixes](docs/releases/0.5.0.md). Pi remains the default; the [standard Agent workspace, state file and remote v3 protocol](docs/releases/0.4.0.md) are retained. This release also fixes silent remote disconnect detection during streaming, session recovery/Stop edge cases, ANSI output and file completion. See [configuration/migration](docs/configuration.md) and [review fixes](docs/review-fixes.md).
+> **0.5.1:** [Cursor CLI backend and reliability fixes](docs/releases/0.5.1.md). Pi remains the default; the [standard Agent workspace, state file and remote v3 protocol](docs/releases/0.4.0.md) are retained. This release also fixes silent remote disconnect detection during streaming, session recovery/Stop edge cases, ANSI output and file completion. See [configuration/migration](docs/configuration.md) and [review fixes](docs/review-fixes.md).
 
 > **Cursor safety boundary:** The [Cursor CLI backend](docs/cursor-backend.md) requires your own installed/authenticated CLI and explicit unprotected-execution consent. It has no sPi per-tool approval channel, does not enable YOLO or bypass Cursor permissions, and Stop cannot confirm that external tools have ended. Paired remote controllers can confirm execution on the host. Synthetic CLI/GUI tests do not establish real Cursor-provider acceptance.
 

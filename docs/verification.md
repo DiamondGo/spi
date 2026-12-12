@@ -1,5 +1,11 @@
 # Distribution verification / 分发验收
 
+## 0.5.2: release preparation; native and public-install gates pending
+
+- Includes title-bar new-session backend selection (`5f45c9f`) and review fixes separating temporary readiness from permanent usage locks (`4946d82`). The backend profile default, safe session replacement, draft/attachment retention and non-transfer of model/YOLO/execution consent are documented in [workspace behavior](workspace-ui.md) and [release notes](releases/0.5.2.md).
+- Local typecheck (including Agent test type contracts), complete Agent suite (**42 store checks**, **25 GUI component checks**), production build, built-artifact suite, release plumbing, security policy, installer and privacy checks passed. The full preparation audit reports **0 high / 0 critical, 13 moderate**, no exceptions. New source tests cover transient sync/transport/ready recovery, real replica reconnect without opening/replaying writes, all sticky usage signals, validation-failure feedback/cleanup/retry and title-bar help localization.
+- Four-platform native GUI/installed-runtime jobs and public GitHub/npm availability are **not yet claimed**. This preparation host has no private Xvfb; native GUI gates remain mandatory in the canonical release workflow. GitHub publication, anonymous checksums, npm payload identity and fresh pinned/latest Pi installs must each be recorded separately when completed. The last verified public desktop/npm remains 0.5.1 below.
+
 ## 0.5.1: GitHub and npm public; pinned/latest installations verified
 
 - [GitHub v0.5.1](https://github.com/DiamondGo/spi/releases/tag/v0.5.1) is stable/non-draft, published 2026-12-12 01:15:38 UTC from immutable source `4f989d5a4f279aaef78b9fe7f4b2e312f3bb104b`. [Native release 48910285767](https://github.com/DiamondGo/spi/actions/runs/48910285767) passed Linux x64/arm64 and macOS Apple Silicon/Intel on its first attempt, plus provenance, full audit and publication. [Source Checks 48910280853](https://github.com/DiamondGo/spi/actions/runs/48910280853) passed.

@@ -4,7 +4,7 @@
 
 **sPi（Simple Pi Agent GUI）** 是基于 Electron + React 的 **Pi Coding Agent 桌面客户端**。每个打开的会话使用独立 Pi RPC 子进程，沿用用户的模型、认证、skills 和扩展。
 
-> **0.5.2（GitHub 已公开，npm 待审批）：**[模型旁新增新会话 backend 选择，YOLO 移至用量右侧](docs/releases/0.5.2.md)。全新会话首次发送前可切换 Pi／Cursor CLI，保留草稿和附件；已使用／历史会话锁定。临时同步／就绪异常恢复后可重试，取消切换会显示原因。GitHub 四平台原生门禁及匿名附件校验已通过；npm 0.5.2 已 staged 待维护者审批，npm latest 暂仍为 0.5.1。[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)保持不变。
+> **0.5.2（GitHub 与 npm 均已公开）：**[模型旁新增新会话 backend 选择，YOLO 移至用量右侧](docs/releases/0.5.2.md)。全新会话首次发送前可切换 Pi／Cursor CLI，保留草稿和附件；已使用／历史会话锁定。临时同步／就绪异常恢复后可重试，取消切换会显示原因。GitHub 四平台原生门禁及匿名附件校验已通过；npm 0.5.2 已公开且为 latest，公开载荷及固定版本／latest 隔离 Pi 安装均已验收。[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)保持不变。
 
 > **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI，发送前明确确认无保护执行风险；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
 
@@ -56,7 +56,7 @@
 
 **前一版桌面/npm 0.1.4 的干净安装验收：** 两个 Linux 原生架构均通过安装后验收；两个全新非 root x64 容器分别从公开 registry 安装固定版本和 latest，约 7 分钟完成，并通过新增的 9 项缺失桌面 Node/手动设置会话检查、8 项工作区/消息缓冲区检查，以及 GUI/PTY/Pi RPC、图标/桌面入口归属、单实例和启用中的 renderer sandbox 验证。[百分比、慢速下载和续传修复](docs/downloads.md) 仍保留。没有挂载主机凭据、配置或应用二进制；旧版本资源未覆盖。
 
-**桌面版 [0.5.2 已在 GitHub 公开](https://github.com/DiamondGo/spi/releases/tag/v0.5.2)**，四平台原生门禁及全部 11 个附件匿名校验通过，隔离公开安装也通过下载后 GUI／PTY／Pi 回环和 sandbox 检查。已有用户可在设置中检查更新或使用 `spi update`，新安装可使用下方版本绑定脚本。**同版本 npm `spi-agent-gui@0.5.2` 已 staged，待维护者审批及公开安装验证；npm latest 暂仍为 0.5.1。**安装不会热更新已有窗口，请先保存未发送文字再确认重启；历史、认证及偏好设置保留。[发布验收与补充测试限制](docs/verification.md)。
+**桌面版 [0.5.2 已在 GitHub 公开](https://github.com/DiamondGo/spi/releases/tag/v0.5.2)**，四平台原生门禁及全部 11 个附件匿名校验通过，隔离公开安装也通过下载后 GUI／PTY／Pi 回环和 sandbox 检查。已有用户可在设置中检查更新或使用 `spi update`，新安装可使用下方版本绑定脚本。**同版本 npm `spi-agent-gui@0.5.2` 已公开，latest 为 0.5.2；公开载荷及固定版本／latest 隔离 Pi 安装均已验收。**安装不会热更新已有窗口，请先保存未发送文字再确认重启；历史、认证及偏好设置保留。[发布验收与补充测试限制](docs/verification.md)。
 
 运行时／构建工具使用 Electron 45.2.3 和 electron-builder 26.18.0。0.5.2 准备时完整审计为 **0 high / 0 critical、13 moderate**：上游已撤回 picomatch 通告 GHSA-fc5q-39xc-vjpf（2026-11-19），0.3.3／0.3.4 构建期例外已移除，任何 high/critical 发现现在对所有版本都阻断；各运行包／安装器仍须证明构建期模块未进入产物。详见 [0.3.5 安全说明](docs/releases/0.3.5.md)。
 
@@ -85,7 +85,7 @@ pi install npm:spi-agent-gui
 spi
 ```
 
-**npm latest 暂仍为 0.5.1；`spi-agent-gui@0.5.2` 已 staged，尚未公开。**此前 0.5.1 包内容及固定版本／latest 隔离 Pi 安装已验收。0.5.2 的七文件审核包与已验证的 GitHub 安装器一致，仍待维护者审批、公开载荷及固定版本／latest 干净 Pi 安装验收；现在需要桌面 0.5.2 请使用上方 GitHub 入口。[发布渠道规则](docs/releasing.md)。
+**npm `spi-agent-gui@0.5.2` 已公开，latest 为 0.5.2。**公开七文件 tarball 与审核载荷逐字节一致，安装器与已验证的 GitHub helper 相同。固定版本 `pi install npm:spi-agent-gui@0.5.2` 与上面的无版本命令均在独立 Linux x64 临时配置中通过，包含实际下载运行包的 GUI／PTY／Pi 回环和 sandbox 验收。应用内／CLI 后续更新仍以 GitHub 为主。[发布渠道规则](docs/releasing.md)。
 
 可验证的个人安装会下载与 npm 包版本匹配的桌面运行包，并尽量把 `spi` 放到 PATH 中 Pi 启动器旁边。扩展加载时不会启动 GUI。可手动运行 `/spi` 打开当前项目，或 `/spi-install` 安装；不会接管正在运行的 TUI 会话。
 

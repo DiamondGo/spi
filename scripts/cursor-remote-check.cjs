@@ -1,5 +1,5 @@
 // Real Electron/preload/Noise-v3 authority check using the production Cursor adapter
-// and a temporary synthetic CLI, called from the existing three-instance remote smoke.
+// and a temporary synthetic Cursor ACP server, called from the existing three-instance remote smoke.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path')
 const H = require('./agent-smoke-helpers.cjs')
 module.exports = async function ({ host, controller, viewer, workspace, waitFor, pass, restoreId }) {
@@ -19,7 +19,7 @@ module.exports = async function ({ host, controller, viewer, workspace, waitFor,
     assert.ok((await H.agent(host, 'list')).some(row => row.sessionId === id))
     const before = journal().length
     await denied(controller, 'submit', { target, message: { clientId: 'v3-cursor-before-consent', text: 'help' } })
-    await denied(viewer, 'open', { agentBackendId: 'cursor', profileId: 'default', cwd: workspace })
+    await denied(viewer, 'open', { agentBackendId: 'cursor', profileId: 'acp', cwd: workspace })
     await denied(viewer, 'executionConsent', target)
     const challenge = await H.agent(controller, 'executionConsent', target)
     await denied(viewer, 'acknowledgeExecution', { target, challengeId: challenge.challengeId })
@@ -39,8 +39,8 @@ module.exports = async function ({ host, controller, viewer, workspace, waitFor,
     await H.agent(viewer, 'snapshot', target)
     await H.submit(controller, id, 'logout')
     await waitFor(async () => journal().length === before + 1 && (await H.snapshot(controller, id)).state.task?.status === 'settled', 'Cursor v3 task settled')
-    const call = journal().at(-1), delimiter = call.args.indexOf('--')
-    assert.equal(call.prompt, 'logout'); assert.equal(call.args[delimiter - 1], 'agent')
+    const call = journal().at(-1)
+    assert.equal(call.prompt, 'logout'); assert.deepEqual(call.args, ['acp'])
     assert.equal(fs.existsSync(path.join(workspace, 'cursor-fixture-subcommands.jsonl')), false)
     await waitFor(() => viewer.eval(`window.__cursorV3Events.some(e=>e.change.type==='state'&&e.change.state.task?.status==='settled')`), 'viewer receives Cursor live standard events')
     const view = await H.snapshot(viewer, id)

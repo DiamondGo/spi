@@ -5,9 +5,8 @@ import type { AgentInteraction } from '../../../../shared/agent/interactions'
 import { CURSOR_STREAM_LIMIT, CursorLimitError } from './limits'
 import { cursorChatId } from './projection'
 import { cursorEnvironment, validateCursorLauncher, type CursorExit, type CursorLauncher, type CursorProcess } from './runtime'
+import { CURSOR_ACP_APPROVAL } from './capabilities'
 
-export const CURSOR_ACP_PROFILE = 'acp'
-export const CURSOR_ACP_APPROVAL = 'cursor.acp.request-permission'
 type RpcId = string | number
 type Json = Record<string, unknown>
 const record = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
@@ -46,7 +45,6 @@ export interface CursorAcpCallbacks {
 /** One isolated ACP process per turn. No arbitrary RPC, native settings changes, or fallback dispatch. */
 export function runCursorAcp(launcher: CursorLauncher, cwd: string, previousId: string | undefined, text: string, prefix: string, callbacks: CursorAcpCallbacks): CursorProcess {
   validateCursorLauncher(launcher)
-  if (!launcher.acp) throw new AgentOperationError('unsupported')
   const grouped = process.platform !== 'win32'
   const child = spawn(launcher.path, ['acp'], { cwd, env: cursorEnvironment(), stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: grouped, windowsHide: true })
   const decoder = new StringDecoder('utf8'), timers: ReturnType<typeof setTimeout>[] = []
@@ -84,7 +82,9 @@ export function runCursorAcp(launcher: CursorLauncher, cwd: string, previousId: 
   setup.unref()
 
   const receive = (frame: Json): void => {
-    if (frame.jsonrpc !== '2.0' || phase === 'done') throw new Error('acp-frame')
+    if (frame.jsonrpc !== '2.0') throw new Error('acp-frame')
+    // The server keeps publishing UI hints (command lists, titles) after the final response; the turn is already settled.
+    if (phase === 'done') return
     const params = record(frame.params)
     if (frame.method === 'session/update' && frame.id === undefined) {
       if (phase !== 'prompt' && !(phase === 'session' && previousId)) throw new Error('acp-unexpected-update')

@@ -124,7 +124,7 @@ export function AgentTitleBar({
   const retry = snapshot?.state.retry
   const isHealthyActive = activeTab?.healthMode === 'active'
   const modelsSupported =
-    snapshot?.capabilities.optional.models.level === 'supported' &&
+    !!snapshot && canRequestAgentCapability(snapshot.capabilities.optional.models) &&
     snapshot.state.compaction.status !== 'compacting' &&
     isHealthyActive && !backendSwitching
 

@@ -1786,7 +1786,7 @@ export class AgentStore {
     if (!tab?.binding || tab.binding.generation !== target.generation) return
     const caps = tab.snapshot?.capabilities
 
-    if (!caps || caps.optional.models.level === 'supported' || caps.optional.models.level === 'unknown') {
+    if (!caps || canRequestAgentCapability(caps.optional.models) || caps.optional.models.level === 'unknown') {
       this.patchTab(tabKey, t => ({ ...t, ui: { ...t.ui, modelsLoading: true } }))
       try {
         const res = await this.ports.api.models(target)

@@ -1,18 +1,16 @@
-import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import type { AgentBackendBinding, AgentBackendDefinition, AgentBackendOptionalOperations, AgentBackendSession, AgentBackendSessionContext, AgentBackendSubmission, AgentBackendSubmissionResult } from '../../agentBackend'
+import type { AgentBackendBinding, AgentBackendCatalog, AgentBackendDefinition, AgentBackendOptionalOperations, AgentBackendSession, AgentBackendSessionContext, AgentBackendSubmission, AgentBackendSubmissionResult } from '../../agentBackend'
 import type { AgentManager, AgentManagedOperations } from '../../agentManager'
 import type { MessageQueue, AgentOutboxHandoff } from '../../messageQueue'
 import { validateMessageContent } from '../../messageQueue'
-import { AgentOperationError, type AgentBackendState, type AgentCancellationResult, type AgentExecutionFacts, type AgentModelDescriptor, type AgentPersistentReference } from '../../../../shared/agent/types'
+import { AgentOperationError, type AgentBackendState, type AgentCancellationResult, type AgentExecutionFacts, type AgentPersistentReference } from '../../../../shared/agent/types'
 import { validateAgentInteraction, validateAgentInteractionAnswer, type AgentInteraction, type AgentInteractionAnswer } from '../../../../shared/agent/interactions'
 import type { AgentBackendChange, AgentBackendSnapshot } from '../../../../shared/agent/events'
-import { cursorCapabilities, cursorAcpCapabilities, cursorCapability, CURSOR_BACKEND_ID, CURSOR_PROTECTION } from './capabilities'
+import { cursorCapabilities, CURSOR_ACP_APPROVAL, CURSOR_ACP_PROFILE, CURSOR_BACKEND_ID, CURSOR_PROTECTION } from './capabilities'
 import { CursorProjection, cursorChatId, cursorError } from './projection'
-import { parseCursorModelList } from './models'
-import { cursorRead, findCursorLauncher, runCursor, validateCursorLauncher, type CursorLauncher, type CursorProcess } from './runtime'
-import { CURSOR_ACP_APPROVAL, CURSOR_ACP_PROFILE, runCursorAcp, type AcpPermission } from './acp'
+import { findCursorLauncher, validateCursorLauncher, type CursorLauncher, type CursorProcess } from './runtime'
+import { runCursorAcp, type AcpPermission } from './acp'
 import { canEnableYolo } from '../../executionCapabilities'
 import { assertAgentOperation, runAgentBackground } from '../../agentOperationLease'
 
@@ -28,11 +26,27 @@ const unsupported = (): never => { throw new AgentOperationError('unsupported') 
 export class CursorAgentBackend implements AgentBackendDefinition {
   readonly agentBackendId = CURSOR_BACKEND_ID
   readonly label = 'Cursor CLI'
-  readonly profiles = [{ id: 'default', label: 'Cursor CLI' }, { id: CURSOR_ACP_PROFILE, label: 'Cursor ACP (Preview)' }]
+  readonly profiles = [{ id: CURSOR_ACP_PROFILE, label: 'ACP' }]
   readonly capabilities = cursorCapabilities()
   readonly executionProtection = CURSOR_PROTECTION
   readonly operationScopes = Object.fromEntries(Object.entries({ ...this.capabilities.core, ...this.capabilities.optional }).map(([key, cap]) => [key, cap.scope[0]]))
   readonly sessions = new Map<string, CursorSession>()
+  /** No native history API: entries are never listed, and delete only forgets sPi references. */
+  readonly catalog: AgentBackendCatalog = {
+    list: async profileId => { if (!this.profiles.some(profile => profile.id === profileId)) throw new AgentOperationError('invalid-request'); return [] },
+    resolve: async reference => this.catalogReference(reference),
+    mutate: async (reference, action) => {
+      const canonical = this.catalogReference(reference)
+      return action({
+        reference: canonical,
+        rename: async () => unsupported(),
+        delete: async () => {
+          const owner = this.nativeOwners.get(canonical.locator)
+          if (owner) await this.options.manager.closeSession(owner)
+        }
+      })
+    }
+  }
   readonly outbox: MessageQueue
   readonly interactions
   private nativeOwners = new Map<string, string>()
@@ -122,7 +136,7 @@ export class CursorAgentBackend implements AgentBackendDefinition {
       cancelPendingMessage: (id, mid, rev) => { session(id).validateOwner(); queue.cancel(id, mid, rev) },
       resumePendingMessages: id => { this.admit(session(id), 'deliver'); queue.resume(id) },
       renameSession: async () => unsupported(), deleteHistory: async () => unsupported(), suggestName: async () => unsupported(), compact: async () => unsupported(), answerInteraction: (id, request, answer) => session(id).answer(request, answer as AgentInteractionAnswer),
-      selectModel: async (id, key) => session(id).selectModel(key), setOption: async () => unsupported(),
+      selectModel: async () => unsupported(), setOption: async () => unsupported(),
       setAutomationEnabled: (id, enabled) => session(id).setAutomation(enabled)
     }
     try { options.manager.registerBackend(this, operations, capabilities => canEnableYolo({
@@ -136,7 +150,7 @@ export class CursorAgentBackend implements AgentBackendDefinition {
   isCurrent(session: CursorSession): boolean { return !this.closing && this.sessions.get(session.identity.sessionId) === session }
   executionContext(id: string) {
     const session = this.session(id)
-    return { context: { agentBackendId: this.agentBackendId, sessionId: id, protection: this.executionProtection, nativeConfirmationOnly: session.acp, readCapabilities: () => session.capabilities }, read: () => session.facts() }
+    return { context: { agentBackendId: this.agentBackendId, sessionId: id, protection: this.executionProtection, nativeConfirmationOnly: true, readCapabilities: () => session.capabilities }, read: () => session.facts() }
   }
   admit(session: CursorSession, phase: 'enqueue' | 'deliver'): void {
     session.validateOwner()
@@ -167,6 +181,10 @@ export class CursorAgentBackend implements AgentBackendDefinition {
     const locator = reference.locator.toLowerCase(), owner = this.nativeOwners.get(locator)
     if (owner && this.sessions.get(owner)?.cwd !== resolve(cwd)) return Promise.reject(new AgentOperationError('conflict', owner))
     return Promise.resolve({ agentBackendId: this.agentBackendId, profileId: reference.profileId, locator })
+  }
+  private catalogReference(reference: AgentPersistentReference): AgentPersistentReference {
+    if (reference?.agentBackendId !== this.agentBackendId || !this.profiles.some(profile => profile.id === reference.profileId) || !cursorChatId(reference.locator)) throw new AgentOperationError('invalid-request')
+    return { agentBackendId: this.agentBackendId, profileId: reference.profileId, locator: reference.locator.toLowerCase() }
   }
   async ownerForReference(reference: AgentPersistentReference): Promise<string | undefined> {
     if (reference?.agentBackendId !== this.agentBackendId || !this.profiles.some(profile => profile.id === reference.profileId) || !cursorChatId(reference.locator)) throw new AgentOperationError('invalid-request')
@@ -206,9 +224,8 @@ export class CursorAgentBackend implements AgentBackendDefinition {
 
 export class CursorSession implements AgentBackendSession {
   readonly identity
-  readonly acp: boolean
-  readonly capabilities
-  readonly operations: AgentBackendOptionalOperations
+  readonly capabilities = cursorCapabilities()
+  readonly operations: AgentBackendOptionalOperations = {}
   readonly cwd: string
   private sequence = 0
   private launcher?: CursorLauncher
@@ -222,21 +239,15 @@ export class CursorSession implements AgentBackendSession {
   private turn = 0
   private monitor?: ReturnType<typeof setInterval>
   private nativeId?: string
-  private models = new Map<string, { id: string; label: string }>()
-  private requestedModel?: { key: string; id: string }
-  private reads = new Map<AbortController, Promise<string>>()
   private automation = false
   constructor(private backend: CursorAgentBackend, private context: AgentBackendSessionContext, private generation: number) {
     this.identity = structuredClone(context.identity); this.cwd = resolve(context.cwd); this.nativeId = context.identity.reference?.locator
-    this.acp = context.identity.profileId === CURSOR_ACP_PROFILE
-    this.capabilities = this.acp ? cursorAcpCapabilities(CURSOR_ACP_APPROVAL) : cursorCapabilities()
     this.projection = new CursorProjection(this.identity.sessionId, change => this.emit(change), id => {
       id = id.toLowerCase()
       if (this.nativeId && this.nativeId !== id) throw new Error('cursor-chat-changed')
       this.backend.claim(id, this); this.nativeId = id
       if (!this.identity.reference) { this.identity.reference = { agentBackendId: CURSOR_BACKEND_ID, profileId: this.identity.profileId, locator: id }; this.emit({ type: 'identity', identity: structuredClone(this.identity) }) }
     })
-    this.operations = this.acp ? {} : { models: { list: () => this.listModels(), select: key => this.selectModel(key) } }
   }
   private emit(change: AgentBackendChange): void { if (!this.disposed) this.context.emit({ sequence: ++this.sequence, change }) }
   publishInteraction(change: AgentBackendChange): void { this.emit(change) }
@@ -244,13 +255,13 @@ export class CursorSession implements AgentBackendSession {
   setAutomation(enabled: boolean): void {
     this.validateOwner()
     const { manager } = this.backend.options
-    if (enabled && (!this.acp || !manager.canEnableYolo(this.backend.executionContext(this.identity.sessionId).context, CURSOR_ACP_APPROVAL).allowed)) unsupported()
+    if (enabled && (!manager.canEnableYolo(this.backend.executionContext(this.identity.sessionId).context, CURSOR_ACP_APPROVAL).allowed)) unsupported()
     this.automation = enabled
     manager.observeAutomation(CURSOR_BACKEND_ID, this.identity.sessionId, enabled)
     if (enabled) this.backend.interactions.refresh()
   }
   canAnswer(owner: object | undefined): boolean {
-    return !!owner && this.acp && this.busy && !this.stopping && this.backend.isCurrent(this) &&
+    return !!owner && this.busy && !this.stopping && this.backend.isCurrent(this) &&
       this.backend.options.manager.canAnswerInteraction(() => this.facts()).allowed
   }
   private publishState(): void { this.emit({ type: 'state', state: structuredClone(this.state) }) }
@@ -261,7 +272,7 @@ export class CursorSession implements AgentBackendSession {
   get busy(): boolean { return !!this.process }
   validateOwner(): void { if (this.disposed || this.frozen || !this.backend.isCurrent(this) || this.backend.options.manager.isShuttingDown) throw new AgentOperationError('unavailable') }
   async initialize(launcher: CursorLauncher): Promise<void> {
-    this.validateOwner(); if (this.acp && !launcher.acp) unsupported()
+    this.validateOwner()
     this.launcher = launcher; this.state.ready = true; this.state.transport = { status: 'healthy' }; this.publishState()
     if (this.nativeId) this.emit({ type: 'notification', notification: { id: `${this.identity.sessionId}:history`, level: 'info', code: 'cursor-history-unavailable', message: '此会话只显示本次打开后产生的输出。' } })
   }
@@ -290,7 +301,7 @@ export class CursorSession implements AgentBackendSession {
       let next: CursorLauncher | undefined
       try { next = await this.backend.resolve() } catch { /* Reported below. */ }
       this.validateOwner()
-      if (!next || this.acp && !next.acp) {
+      if (!next) {
         if (!this.launcherFault && !this.busy) {
           this.launcherFault = true
           // Publish the explanation before transport invalidation makes the projection refuse ordinary deltas.
@@ -316,32 +327,23 @@ export class CursorSession implements AgentBackendSession {
     // final admission/commit; everything from admission to the first native write below stays synchronous.
     if (!this.busy && this.launcherNeedsRefresh()) await this.refreshLauncher()
     this.validateOwner(); this.backend.admit(this, 'deliver')
-    if (this.requestedModel && !this.models.has(this.requestedModel.key)) throw new AgentOperationError('unavailable')
     validateCursorLauncher(this.launcher!)
     const taskId = `${this.identity.sessionId}:task:${++this.turn}`
     if (handoff && (!handoff.canHandoff() || !handoff.commit())) throw new AgentOperationError('unavailable')
     // No await/callback between the final admission/queue commit and the first possible native write.
-    let initialized = false
-    const process = this.acp ? runCursorAcp(this.launcher!, this.cwd, this.nativeId, message.text, taskId, {
+    const process: CursorProcess = runCursorAcp(this.launcher!, this.cwd, this.nativeId, message.text, taskId, {
       mayPrompt: () => runAgentBackground(() => {
         if (this.process !== process || this.stopping || this.frozen || !this.backend.isCurrent(this)) return false
         const { read, context } = this.backend.executionContext(this.identity.sessionId)
         return this.backend.options.manager.canAcceptExecution(read, context, 'deliver').allowed
       }),
-      session: id => this.projection.acpSession(id),
-      update: value => this.projection.acpUpdate(value),
+      session: id => this.projection.session(id),
+      update: value => this.projection.update(value),
       permission: request => {
         if (this.process !== process || !this.canAnswer(request) || !this.backend.interactions.receive(this.identity.sessionId, request.interaction, request, { timeoutMs: 120000 })) request.prepare()?.()
       },
-      result: (result, error) => this.projection.acpResult(result, error)
-    }) : runCursor(this.launcher!, this.cwd, this.nativeId, message.text, value => {
-      if (this.process !== process || this.disposed) return
-      const event = value as Record<string, unknown>
-      if (event?.type === 'system' && event.subtype === 'init') initialized = true
-      if (!initialized && !['connection', 'retry'].includes(String(event?.type))) throw new Error('missing-init')
-      if (event?.session_id !== undefined && (!cursorChatId(event.session_id) || this.nativeId && event.session_id.toLowerCase() !== this.nativeId)) throw new Error('chat-mismatch')
-      this.projection.receive(value)
-    }, this.requestedModel?.id)
+      result: (result, error) => this.projection.result(result, error)
+    })
     this.process = process; this.stopping = false
     this.state.execution = 'running'; this.state.task = { id: taskId, status: 'active' }
     this.projection.begin(message.text); this.publishState()
@@ -362,7 +364,7 @@ export class CursorSession implements AgentBackendSession {
       this.projection.finish(success ? 'completed' : cancelled ? 'cancelled' : 'failed', this.projection.resultError !== 'unknown' ? this.projection.resultError : cursorError(exit.stderr))
       this.stopping = false; this.state.execution = 'idle'; this.state.task = { id: taskId, status: 'settled', outcome: success ? 'completed' : cancelled ? 'cancelled' : 'failed' }
       // Only corrupt traffic, or an unexplained failure before any chat identity existed, retires the session.
-      // An owned stop/limit before system/init proves nothing about the CLI: the next turn simply starts a new chat.
+      // An owned stop/limit before a session ID proves nothing about the CLI: the next turn simply starts a new chat.
       if (exit.malformed || !this.nativeId && !cancelled && !exit.limited) { this.state.ready = false; this.state.transport = { status: 'exited' } }
       if (exit.limited) this.emit({ type: 'notification', notification: { id: `${taskId}:limit`, level: 'warning', code: 'cursor-turn-limit', message: 'Cursor CLI 单轮输出超过资源上限，已停止本轮；尚未确认外部工具已经结束。可以重试或继续下一轮。' } })
       this.publishState()
@@ -391,47 +393,15 @@ export class CursorSession implements AgentBackendSession {
     return { status: this.process ? 'requested' : 'unconfirmed', ...(taskId ? { taskId } : {}) }
   }
   async answer(id: string, answer: AgentInteractionAnswer): Promise<void> {
-    this.validateOwner(); if (!this.acp) unsupported()
+    this.validateOwner()
     this.backend.interactions.answer(this.identity.sessionId, id, answer)
   }
-  private async listModels(): Promise<AgentModelDescriptor[]> {
-    this.validateOwner()
-    if (this.launcherNeedsRefresh()) await this.refreshLauncher()
-    this.validateOwner(); validateCursorLauncher(this.launcher!)
-    const controller = new AbortController(), read = cursorRead(this.launcher!.path, ['--list-models'], this.cwd, controller.signal)
-    this.reads.set(controller, read)
-    let text: string
-    try { text = await read } finally { this.reads.delete(controller) }
-    this.validateOwner()
-    const listed = parseCursorModelList(text), models = new Map<string, { id: string; label: string }>()
-    let current: string | undefined
-    for (const model of listed) {
-      const key = 'cursor-model:' + createHash('sha256').update(model.id).digest('hex').slice(0, 24)
-      models.set(key, { id: model.id, label: model.label })
-      if (model.current) current = key
-    }
-    this.models = models
-    const selected = this.requestedModel ? models.has(this.requestedModel.key) ? this.requestedModel.key : undefined : current
-    if (this.state.selectedModelKey !== selected) { this.state.selectedModelKey = selected; this.publishState() }
-    this.capabilities.optional.models = cursorCapability('cli.list-models', 'partial'); this.emit({ type: 'capabilities', capabilities: structuredClone(this.capabilities) })
-    return [...models].map(([key, model]) => ({ key, label: model.label }))
-  }
-  async selectModel(key: string): Promise<void> {
-    this.validateOwner()
-    if (this.busy || this.backend.outbox.hasPending(this.identity.sessionId)) throw new AgentOperationError('unavailable')
-    const model = this.models.get(key)
-    if (!model) throw new AgentOperationError('invalid-request')
-    this.requestedModel = { key, id: model.id }
-    this.state.selectedModelKey = key; this.publishState()
-  }
-  freeze(): void { this.frozen = true; this.process?.stop(); for (const controller of this.reads.keys()) controller.abort() }
+  freeze(): void { this.frozen = true; this.process?.stop() }
   dispose(): Promise<void> {
     if (this.disposing) return this.disposing
     this.frozen = true; this.pauseQueue(); clearInterval(this.monitor); this.monitor = undefined
     const active = this.process; active?.stop(); this.backend.interactions.cancel(this.identity.sessionId)
-    const reads = [...this.reads.values()]
-    for (const controller of this.reads.keys()) controller.abort()
-    this.disposing = Promise.allSettled([active?.closed ?? Promise.resolve(), ...reads]).then(() => { this.disposed = true; this.backend.release(this) })
+    this.disposing = Promise.allSettled([active?.closed ?? Promise.resolve()]).then(() => { this.disposed = true; this.backend.release(this) })
     return this.disposing
   }
 }

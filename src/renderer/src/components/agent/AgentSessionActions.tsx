@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { AgentSessionTarget } from '../../../../shared/agent/api'
-import type { AgentPersistentReference } from '../../../../shared/agent/types'
+import { AGENT_HISTORY_FORGET_SCOPE, type AgentPersistentReference } from '../../../../shared/agent/types'
 import type { AgentStore, AgentTabState } from '../../agentStore'
 import { localizeAgentError, useAgentLanguage, useAgentT } from './agentI18n'
 import { AgentContextMenu, agentMenuPosition, type AgentMenuPosition } from './AgentIcons'
@@ -189,6 +189,15 @@ export function AgentSessionActionDialog({
   const language = useAgentLanguage()
   const target = targets[0]
   const multi = targets.length > 1
+  const backends = store.getState().backends
+  const forgetBackends = new Set<string>()
+  let trashes = false
+  for (const item of targets) {
+    if (!item.reference) continue
+    const backend = backends.find(b => b.agentBackendId === item.reference!.agentBackendId)
+    if (backend?.capabilities.optional.historyDelete.scope.includes(AGENT_HISTORY_FORGET_SCOPE)) forgetBackends.add(backend.label)
+    else trashes = true
+  }
   const ref = useRef<HTMLDialogElement>(null)
   const alive = useRef(true)
   const [name, setName] = useState(target.label.slice(0, 120))
@@ -422,11 +431,21 @@ export function AgentSessionActionDialog({
             ) : (
               <p>{t('确定删除会话“{name}”？', { name: target.label || t('(无标题)') })}</p>
             )}
-            <p>
-              {t(
-                '会话历史将移入系统回收站；正在运行的 Pi 和终端会关闭，草稿及待发送消息将丢弃。项目文件不会删除。'
-              )}
-            </p>
+            {trashes && (
+              <p>
+                {t(
+                  '会话历史将移入系统回收站；正在运行的 Pi 和终端会关闭，草稿及待发送消息将丢弃。项目文件不会删除。'
+                )}
+              </p>
+            )}
+            {[...forgetBackends].map(backend => (
+              <p key={backend} data-delete-scope="forget">
+                {t(
+                  '{backend} 会话只从 sPi 中移除（标签页、固定和布局记录），正在运行的任务会停止，草稿及待发送消息将丢弃；{backend} 自己保存的聊天记录不会删除。',
+                  { backend }
+                )}
+              </p>
+            ))}
           </>
         )}
         {(pendingCleanups.length > 0 || pendingNoticeWithoutId) && (
@@ -473,7 +492,7 @@ export function AgentSessionActionDialog({
               className={mode === 'delete' ? 'danger' : undefined}
               disabled={busy || (mode === 'rename' && !name.trim())}
             >
-              {t(busy ? '处理中…' : mode === 'delete' ? '移入回收站' : '保存名称')}
+              {t(busy ? '处理中…' : mode === 'rename' ? '保存名称' : trashes ? '移入回收站' : '从 sPi 移除')}
             </button>
           )}
         </div>

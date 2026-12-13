@@ -13,7 +13,7 @@ export function cursorError(value: string): AgentMessageErrorCode {
   if (/network|fetch failed|ECONN|ENOTFOUND/i.test(value)) return 'network'
   return 'unknown'
 }
-/** Native format stays private; only deliberate message/tool content crosses into standard DTOs. */
+/** Native ACP updates stay private; only deliberate message/tool content crosses into standard DTOs. */
 export class CursorProjection {
   readonly messages: AgentMessage[] = []
   readonly tools: AgentToolCall[] = []
@@ -21,12 +21,8 @@ export class CursorProjection {
   private activeBlock?: string
   private run = 0
   private block = 0
-  private totalText = ''
   private contentCharacters = 0
-  private segmentText = ''
-  private summaryCandidate?: string
   private calls = new Map<string, string>()
-  private acpToolNames = new Map<string, string>()
   private notices = new Set<string>()
   sawResult = false
   resultSucceeded = false
@@ -38,7 +34,7 @@ export class CursorProjection {
     this.notices.add(code); this.emit({ type: 'diagnostic', category: 'unsupported-event', code })
   }
   begin(text: string): void {
-    this.run++; this.block = 0; this.assistant = undefined; this.activeBlock = undefined; this.totalText = ''; this.contentCharacters = 0; this.segmentText = ''; this.summaryCandidate = undefined; this.calls.clear(); this.acpToolNames.clear(); this.sawResult = false; this.resultSucceeded = false; this.resultError = 'unknown'
+    this.run++; this.block = 0; this.assistant = undefined; this.activeBlock = undefined; this.contentCharacters = 0; this.calls.clear(); this.sawResult = false; this.resultSucceeded = false; this.resultError = 'unknown'
     const message: AgentMessage = { id: `${this.prefix}:user:${this.run}`, role: 'user', complete: true, blocks: [{ id: `${this.prefix}:user:${this.run}:text`, messageId: `${this.prefix}:user:${this.run}`, kind: 'text', text, complete: true }] }
     this.messages.push(message); this.publish(message)
   }
@@ -59,7 +55,6 @@ export class CursorProjection {
     if (!text) return
     if (text.length > 1024 * 1024 || this.contentCharacters + text.length > 2 * 1024 * 1024) throw new CursorLimitError('content-limit')
     this.contentCharacters += text.length
-    if (kind === 'text') this.totalText += text
     const message = this.message(), last = message.blocks.find(block => block.id === this.activeBlock)
     if (last?.kind === kind && !last.complete) {
       if (last.text.length + text.length > 1024 * 1024) throw new CursorLimitError('block-limit')
@@ -78,11 +73,9 @@ export class CursorProjection {
     }
     this.activeBlock = undefined
   }
-  acpSession(id: string): void { this.nativeId(id) }
-  acpResult(success: boolean, error = ''): void {
-    this.receive({ type: 'result', subtype: success ? 'success' : 'error', is_error: !success, result: this.totalText, error })
-  }
-  acpUpdate(value: Record<string, unknown>): void {
+  session(id: string): void { this.nativeId(id) }
+  update(value: Record<string, unknown>): void {
+    if (this.sawResult) throw new Error('late-update')
     const kind = value.sessionUpdate
     if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
       const content = object(value.content)
@@ -90,109 +83,38 @@ export class CursorProjection {
       else this.diagnostic('cursor-acp-unsupported-content')
       return
     }
-    if (kind !== 'tool_call' && kind !== 'tool_call_update') return
-    const id = value.toolCallId
-    if (typeof id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(id)) { this.diagnostic('cursor-acp-invalid-tool'); return }
-    let name = this.acpToolNames.get(id)
-    if (!name) {
-      if (this.acpToolNames.size >= CURSOR_TOOL_CALL_LIMIT) throw new CursorLimitError('tool-count-limit')
-      name = typeof value.kind === 'string' && /^[a-zA-Z][a-zA-Z0-9]{0,30}$/.test(value.kind) ? value.kind : 'tool'
-      this.acpToolNames.set(id, name)
-      this.receive({ type: 'tool_call', subtype: 'started', call_id: id, tool_call: { [`${name}ToolCall`]: { args: object(value.rawInput) } } })
-    }
-    if (value.status === 'completed' || value.status === 'failed') {
-      const tool = this.tools.find(item => item.id === this.calls.get(id))
-      if (tool?.status !== 'running') return
-      const output = Array.isArray(value.content) ? value.content.map(entry => object(object(entry).content)).filter(content => content.type === 'text').map(content => string(content.text)).join('\n') : ''
-      this.receive({ type: 'tool_call', subtype: 'completed', call_id: id, tool_call: { [`${name}ToolCall`]: { result: value.status === 'completed' ? { success: { output } } : { failure: { output } } } } })
-    }
+    // Command lists, plans, mode/config/session-info updates are native UI hints with no standard projection.
+    if (kind === 'tool_call' || kind === 'tool_call_update') this.tool(value)
   }
-  receive(value: unknown): void {
-    const event = object(value)
-    if (typeof event.type !== 'string') throw new Error('malformed-event')
-    // Cursor's --print/stream-json producer emits BOTH text deltas and an Ie()
-    // segment summary immediately before these boundaries. This is protocol
-    // reconciliation, not generic transcript de-duplication. Equal repeated
-    // deltas are retained unless the next frame proves the summary boundary.
-    const summaryBoundary = event.type === 'result' || event.type === 'retry' || event.type === 'tool_call' && event.subtype === 'started' || event.type === 'interaction_query' && event.subtype === 'request'
-    if (summaryBoundary) {
-      const failedResult = event.type === 'result' && (event.subtype !== 'success' || event.is_error !== false)
-      if (this.segmentText && this.summaryCandidate !== this.segmentText && !failedResult) throw new Error('missing-or-conflicting-segment-summary')
-      this.summaryCandidate = undefined; this.segmentText = ''
-    } else if (this.summaryCandidate !== undefined) {
-      const text = this.summaryCandidate; this.summaryCandidate = undefined
-      this.text(text, 'text'); this.segmentText += text
-    }
-    if (event.type === 'system' && event.subtype === 'init') {
-      if (!cursorChatId(event.session_id)) throw new Error('invalid-chat-id')
-      this.nativeId(event.session_id); return
-    }
-    if (event.type === 'assistant') {
-      if (this.sawResult || !Array.isArray(event.message?.content)) throw new Error('malformed-assistant')
-      const parts: string[] = []
-      for (const block of event.message.content) {
-        if (block?.type !== 'text' || typeof block.text !== 'string') throw new Error('unsupported-assistant-block')
-        parts.push(block.text)
-      }
-      const text = parts.join('')
-      if (text && text === this.segmentText) this.summaryCandidate = text
-      else { this.text(text, 'text'); this.segmentText += text }
-      return
-    }
-    if (event.type === 'thinking') {
-      if (this.sawResult) throw new Error('late-thinking')
-      if (event.subtype === 'delta' && typeof event.text === 'string') this.text(event.text, 'thinking')
-      else if (event.subtype === 'completed') this.boundary()
-      else this.diagnostic('cursor-unknown-thinking')
-      return
-    }
-    if (event.type === 'tool_call') {
-      if (this.sawResult || typeof event.call_id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(event.call_id) || !['started', 'completed'].includes(event.subtype)) throw new Error('malformed-tool')
+  private tool(value: Record<string, unknown>): void {
+    const nativeId = value.toolCallId
+    if (typeof nativeId !== 'string' || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(nativeId)) { this.diagnostic('cursor-acp-invalid-tool'); return }
+    let tool = this.tools.find(item => item.id === this.calls.get(nativeId))
+    if (!tool) {
+      if (this.calls.size >= CURSOR_TOOL_CALL_LIMIT) throw new CursorLimitError('tool-count-limit')
       this.boundary()
-      const native = object(event.tool_call), keys = Object.keys(native).filter(key => /^[a-zA-Z][a-zA-Z0-9]*ToolCall$/.test(key))
-      if (keys.length !== 1) { this.diagnostic('cursor-unknown-tool-format'); return }
-      const name = keys[0].replace(/ToolCall$/, ''), payload = object(native[keys[0]])
-      let id = this.calls.get(event.call_id), tool = this.tools.find(item => item.id === id)
-      if (!tool) {
-        if (this.calls.size >= CURSOR_TOOL_CALL_LIMIT) throw new CursorLimitError('tool-count-limit')
-        const message = this.message(); id = `${message.id}:tool:${event.call_id}`; this.calls.set(event.call_id, id)
-        const blockId = `${message.id}:block:${++this.block}`, input = object(payload.args)
-        if (JSON.stringify(input).length > 1024 * 1024) throw new CursorLimitError('tool-input-limit')
-        tool = { id, messageId: message.id, blockId, name, input, status: 'running', output: [], fileChanges: [], startedAt: Date.now() }
-        this.tools.push(tool); this.add({ id: blockId, messageId: message.id, kind: 'tool-call', toolCallId: id, name, inputText: JSON.stringify(input), complete: true })
-      } else if (tool.name !== name || tool.status !== 'running') throw new Error('conflicting-tool')
-      if (event.subtype === 'completed') {
-        const result = object(payload.result), failed = ['error', 'failure', 'rejected', 'permissionDenied', 'spawnError', 'timeout'].some(key => key in result)
-        const output = object(result.success ?? result.failure)
-        const text = [output.stdout, output.stderr, output.content, output.output].filter(value => typeof value === 'string').join('\n')
-        if (text.length > 1024 * 1024) throw new CursorLimitError('tool-output-limit')
-        // An unrecognized completion is not evidence of success.
-        const knownSuccess = result.success !== null && typeof result.success === 'object' && !Array.isArray(result.success)
-        tool.status = failed || !knownSuccess ? 'failed' : 'succeeded'; tool.endedAt = Date.now()
-        if (text) tool.output = [{ id: tool.id + ':output', toolCallId: tool.id, kind: 'text', text }]
-      }
-      this.emit({ type: 'tool', operation: 'replace', tool: structuredClone(tool) }); return
+      const name = typeof value.kind === 'string' && /^[a-zA-Z][a-zA-Z0-9]{0,30}$/.test(value.kind) ? value.kind : 'tool', input = object(value.rawInput)
+      if (JSON.stringify(input).length > 1024 * 1024) throw new CursorLimitError('tool-input-limit')
+      const message = this.message(), id = `${message.id}:tool:${nativeId}`, blockId = `${message.id}:block:${++this.block}`
+      this.calls.set(nativeId, id)
+      tool = { id, messageId: message.id, blockId, name, input, status: 'running', output: [], fileChanges: [], startedAt: Date.now() }
+      this.tools.push(tool); this.add({ id: blockId, messageId: message.id, kind: 'tool-call', toolCallId: id, name, inputText: JSON.stringify(input), complete: true })
+      this.emit({ type: 'tool', operation: 'replace', tool: structuredClone(tool) })
     }
-    if (event.type === 'result') {
-      if (this.sawResult) throw new Error('duplicate-result')
-      const text = string(event.result)
-      if (text.length > 2 * 1024 * 1024) throw new CursorLimitError('result-limit')
-      this.resultSucceeded = event.subtype === 'success' && event.is_error === false
-      if (this.resultSucceeded) {
-        if (typeof event.result !== 'string' || !text.startsWith(this.totalText)) throw new Error('conflicting-result')
-        this.text(text.slice(this.totalText.length), 'text')
-      }
-      this.resultError = cursorError(string(event.error) + string(event.message)); this.sawResult = true; this.boundary(); return
-    }
-    if (event.type === 'interaction_query') { this.diagnostic('cursor-native-interaction-not-host-controlled'); return }
-    if (['user', 'connection', 'retry'].includes(event.type)) return
-    this.diagnostic('cursor-unknown-event')
+    if ((value.status !== 'completed' && value.status !== 'failed') || tool.status !== 'running') return
+    this.boundary()
+    const text = Array.isArray(value.content) ? value.content.map(entry => object(object(entry).content)).filter(content => content.type === 'text').map(content => string(content.text)).join('\n') : ''
+    if (text.length > 1024 * 1024) throw new CursorLimitError('tool-output-limit')
+    tool.status = value.status === 'completed' ? 'succeeded' : 'failed'; tool.endedAt = Date.now()
+    if (text) tool.output = [{ id: tool.id + ':output', toolCallId: tool.id, kind: 'text', text }]
+    this.emit({ type: 'tool', operation: 'replace', tool: structuredClone(tool) })
+  }
+  result(success: boolean, error = ''): void {
+    if (this.sawResult) throw new Error('duplicate-result')
+    this.resultSucceeded = success; this.resultError = cursorError(error); this.sawResult = true; this.boundary()
   }
   finish(outcome: 'completed' | 'failed' | 'cancelled', error: AgentMessageErrorCode = 'unknown'): void {
     if (outcome !== 'completed' && !this.assistant) this.message()
-    // A truncated/aborted stream cannot prove whether its last candidate was a
-    // delta or a summary. Keep proven content; never invent a duplicate tail.
-    this.summaryCandidate = undefined; this.segmentText = ''
     this.boundary()
     if (this.assistant) {
       this.assistant.complete = true

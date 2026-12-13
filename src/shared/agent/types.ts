@@ -36,6 +36,8 @@ export interface AgentCapability {
   evidence: readonly AgentCapabilityEvidence[]
   reason?: string
 }
+/** historyDelete scope: removes sPi tabs/pins/layout references and closes the live session; native history is kept. */
+export const AGENT_HISTORY_FORGET_SCOPE = 'spi.forget-references'
 export interface AgentCapabilities {
   core: {
     submit: AgentCapability

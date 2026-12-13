@@ -13,6 +13,8 @@ const english: Record<string, string> = {
   '确定删除 {count} 个会话？': 'Delete {count} sessions?',
   '… 等 {count} 个会话': '… and {count} sessions total',
   '会话历史将移入系统回收站；正在运行的 Pi 和终端会关闭，草稿及待发送消息将丢弃。项目文件不会删除。': 'History will be moved to the system trash. Its Pi process and terminal will close; drafts and pending messages will be discarded. Project files are not deleted.',
+  '{backend} 会话只从 sPi 中移除（标签页、固定和布局记录），正在运行的任务会停止，草稿及待发送消息将丢弃；{backend} 自己保存的聊天记录不会删除。': '{backend} sessions are only removed from sPi (tab, pin and layout entries). A running task will stop and drafts and pending messages will be discarded; the chat history saved by {backend} itself is not deleted.',
+  '从 sPi 移除': 'Remove from sPi',
   '检查连接': 'Check connection', '检查中…': 'Checking…', '恢复会话': 'Recover session', '确定恢复': 'Confirm recovery',
   '正在恢复会话…': 'Recovering session…', 'Pi RPC 正常（按需检查）': 'Pi RPC healthy (checked on demand)',
   'Pi 进程已退出，可恢复原会话。': 'Pi has exited. You can recover this session.',

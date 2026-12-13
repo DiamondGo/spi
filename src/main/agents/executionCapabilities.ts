@@ -10,6 +10,8 @@ export interface AgentCapabilityContext {
   agentBackendId: string
   sessionId: string
   protection: AgentProtectionRequirement
+  /** Trusted opt-in: answer an actual pending request without promising global execution gates. */
+  nativeConfirmationOnly?: boolean
   /** Side-effect-free current capability declarations; no model tasks or discovery probes. */
   readCapabilities(): AgentCapabilities | undefined
 }
@@ -52,7 +54,7 @@ export function inspectExecutionProtection(context: AgentCapabilityContext): Age
 export function canEnableYolo(context: AgentCapabilityContext, approvalScope: string): AgentGateDecision {
   const protection = inspectExecutionProtection(context)
   if (protection.kind === 'unknown') return denied('unknown-safety')
-  if (protection.kind !== 'protected') return denied('unsupported')
+  if (protection.kind !== 'protected' && context.nativeConfirmationOnly !== true) return denied('unsupported')
   try {
     const approval = context.readCapabilities()?.safety.oneShotApproval
     if (!approval || approval.level === 'unknown' || !capability(approval)) return denied('unknown-safety')

@@ -71,6 +71,8 @@ const english: Record<string, string> = {
   '新会话 · {dir}': 'New session · {dir}', '会话：{name}\n工作目录：{cwd}': 'Session: {name}\nWorking directory: {cwd}',
   'YOLO 开启：自动单次 Allow 兼容的 Pi 工具审批；其他确认和直接拒绝仍有效。': 'YOLO on: reply Allow once to compatible Pi tool approvals. Other confirmations and direct blocks remain effective.',
   'YOLO 关闭：不自动代答，遵循 Pi 当前会话设置；不额外增加 sPi 审批。': 'YOLO off: no automatic replies; follow the Pi session settings without an additional sPi approval layer.',
+  'YOLO 关闭：不自动代答；不修改后端权限。': 'YOLO off: no automatic replies; backend permissions are unchanged.',
+  'YOLO 开启：自动单次允许兼容的工具确认；不修改后端权限，也不覆盖明确拒绝。': 'YOLO on: allow supported tool requests once, without changing backend permissions or overriding an explicit denial.',
   'YOLO 已自动回复 Allow（仅本次）': 'YOLO automatically replied Allow (once only)',
   '关闭会话将丢弃 {count} 条待执行消息，确定关闭？': 'Closing this session discards {count} pending messages. Close it?',
   '另有 {count} 条未交付消息仅缓存在内存中，退出将丢失。': '{count} undelivered messages are cached only in memory and will be lost on quit.',

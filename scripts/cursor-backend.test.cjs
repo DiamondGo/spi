@@ -57,7 +57,7 @@ async function setup(options = {}) {
   const launcher = await findCursorLauncher([bin]), manager = new Manager(); managers.push(manager)
   let live = true
   const backend = new Backend({ manager, hasUi: () => live, resolveLauncher: options.rediscover ? () => findCursorLauncher([bin]) : async () => launcher })
-  const identity = { agentBackendId: 'cursor', profileId: 'default', sessionId: 'cursor-session-' + count }
+  const identity = { agentBackendId: 'cursor', profileId: options.profileId ?? 'default', sessionId: 'cursor-session-' + count }
   await manager.openSession({ identity, cwd })
   const target = manager.listSessionBindings()[0], events = []
   manager.subscribeSession(identity.sessionId, event => events.push(publicEvent(event)))
@@ -73,9 +73,59 @@ function consent(h) {
 const snapshot = h => h.manager.getSessionSnapshot(h.id)
 const settle = h => until(async () => { const s = await snapshot(h); return s.state.task?.status === 'settled' && s }, 'task settled')
 const send = (h, text, clientId = 'message-' + Math.random().toString(36).slice(2)) => h.writes.submitMessage(h.id, { clientId, text })
+const acpJournal = h => fs.readFileSync(path.join(h.cwd, 'cursor-acp-fixture.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+const marker = h => fs.existsSync(path.join(h.cwd, 'cursor-acp-marker'))
+const pending = h => until(() => h.manager.currentSessionSnapshot(h.id).interactions[0], 'ACP approval card')
 process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor test completion marker missing'); process.exitCode = 1 } })
 ;(async () => {
   try {
+    await check('ACP manual approval preserves consent, projects options and replies exactly once', async () => {
+      const h = await setup({ profileId: 'acp' })
+      assert.equal((await snapshot(h)).automation.available, true)
+      assert.equal(h.session.capabilities.safety.preExecutionGate.level, 'unsupported')
+      await assert.rejects(send(h, 'manual'), code('unavailable'))
+      consent(h); await send(h, 'manual')
+      const approval = await pending(h)
+      assert.deepEqual(approval.fields[0].choices.map(x => x.id), ['deny', 'one']); assert.equal(marker(h), false)
+      const reply = { kind: 'submit', values: { action: 'one' } }
+      await h.session.answer(approval.id, reply)
+      await assert.rejects(h.session.answer(approval.id, reply), code('conflict'))
+      const s = await settle(h); assert.equal(s.state.task.outcome, 'completed'); assert.equal(marker(h), true)
+      assert.deepEqual(s.interactions, [])
+      assert.deepEqual(acpJournal(h).filter(x => x.response).map(x => x.response.outcome), [{ outcome: 'selected', optionId: 'one' }])
+    })
+    await check('ACP YOLO trusts option kind, ignores labels and never writes a persistent choice', async () => {
+      const h = await setup({ profileId: 'acp' }); consent(h); h.writes.setAutomationEnabled(h.id, true)
+      await send(h, 'auto'); assert.equal((await settle(h)).state.task.outcome, 'completed'); assert.equal(marker(h), true)
+      assert.ok(h.events.some(e => e.change.type === 'interaction-result' && e.change.result.resolution === 'auto-allow-once'))
+      const nativeId = h.session.identity.reference.locator
+      await send(h, 'direct'); await until(() => h.manager.currentSessionSnapshot(h.id).messages.some(m => m.role === 'assistant' && m.complete && m.blocks.some(b => b.text?.includes('done'))), 'second ACP turn')
+      assert.deepEqual(acpJournal(h).filter(x => x.method === 'session/load').map(x => x.params.sessionId), [nativeId])
+      assert.equal(JSON.stringify(await snapshot(h)).includes('HISTORY REPLAY'), false)
+    })
+    await check('ACP manual denial reaches the current request without executing the tool', async () => {
+      const h = await setup({ profileId: 'acp' }); consent(h); await send(h, 'deny')
+      const approval = await pending(h)
+      await h.session.answer(approval.id, { kind: 'submit', values: { action: 'deny' } })
+      assert.equal((await settle(h)).state.task.outcome, 'completed'); assert.equal(marker(h), false)
+      assert.deepEqual(acpJournal(h).filter(x => x.response).map(x => x.response.outcome), [{ outcome: 'selected', optionId: 'deny' }])
+    })
+    await check('ACP stops waiting for approval on UI loss or Stop without sending an allow', async () => {
+      for (const trigger of ['ui', 'stop']) {
+        const h = await setup({ profileId: 'acp' }); consent(h); await send(h, 'wait'); const request = await pending(h)
+        if (trigger === 'ui') h.setLive(false); else await h.session.cancel()
+        const s = await settle(h); assert.equal(s.state.task.outcome, 'cancelled'); assert.deepEqual(s.interactions, [])
+        await assert.rejects(h.session.answer(request.id, { kind: 'submit', values: { action: 'one' } }), code('conflict'))
+        assert.equal(marker(h), false); assert.equal(acpJournal(h).some(x => x.response), false)
+      }
+    })
+    await check('ACP never grants malformed, ambiguous or foreign approval requests', async () => {
+      for (const mode of ['ambiguous', 'foreign']) {
+        const h = await setup({ profileId: 'acp' }); consent(h); h.writes.setAutomationEnabled(h.id, true); await send(h, mode)
+        const s = await settle(h); assert.equal(s.state.task.outcome, mode === 'foreign' ? 'failed' : 'completed'); assert.equal(marker(h), false)
+        assert.deepEqual(acpJournal(h).filter(x => x.response).map(x => x.response.outcome), mode === 'foreign' ? [] : [{ outcome: 'cancelled' }])
+      }
+    })
     await check('construction/discovery do not start a task; native launcher replacement is fenced', async () => {
       const h = await setup()
       assert.equal(journal(h).length, 0)

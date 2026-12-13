@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { AgentOperationError } from '../../../../shared/agent/types'
 import { CURSOR_STREAM_LIMIT, CursorLimitError } from './limits'
 
-export interface CursorLauncher { readonly path: string; readonly signature: string; readonly version: string; readonly promptRoute: 'agent' }
+export interface CursorLauncher { readonly path: string; readonly signature: string; readonly version: string; readonly promptRoute: 'agent'; readonly acp?: true }
 /** The dedicated chat action has no command tree in the verified Cursor CLI.
  * Root --help is insufficient: Commander also dispatches hidden root commands.
  */
@@ -54,8 +54,11 @@ export async function findCursorLauncher(locations?: readonly string[], signal?:
       if (!/Cursor Agent/.test(help) || !['--print', '--output-format', 'stream-json', '--stream-partial-output', '--resume'].every(flag => help.includes(flag))) continue
       const promptRoute = cursorPromptRoute(help, await cursorRead(path, ['agent', '--help'], undefined, signal))
       const version = (await cursorRead(path, ['--version'], undefined, signal)).trim()
+      const acpHelp = await cursorRead(path, ['help', 'acp'], undefined, signal).catch(() => '')
+      const acp = /^Usage:\s+\S+\s+acp\s+\[options\]\s*$/m.test(acpHelp) && /Start the Cursor Agent as an ACP \(Agent Client Protocol\) server/.test(acpHelp) && !/^Commands:/m.test(acpHelp)
       if (!/^[a-zA-Z0-9._+-]{1,100}$/.test(version) || before !== signature(path)) continue
-      return Object.freeze({ path, signature: before, version, promptRoute })
+      if (signal?.aborted) throw new AgentOperationError('unavailable')
+      return Object.freeze({ path, signature: before, version, promptRoute, ...(acp ? { acp: true as const } : {}) })
     } catch { /* A name collision or unavailable executable is not a usable Cursor CLI. */ }
   }
   throw new AgentOperationError('unavailable')

@@ -156,7 +156,7 @@ export function AgentTitleBar({
   }
 
   const yoloTooltip = !automation
-    ? t('YOLO 关闭：不自动代答，遵循 Pi 当前会话设置；不额外增加 sPi 审批。')
+    ? t('YOLO 关闭：不自动代答；不修改后端权限。')
     : !automation.available
       ? t('YOLO 已选但当前不可用（{reason}）', {
           reason: t(automation.reason === 'unknown-safety' ? '未知安全策略' : '不支持'),
@@ -164,8 +164,8 @@ export function AgentTitleBar({
       : automation.effective
         ? t('YOLO 生效中')
         : automation.enabled
-          ? t('YOLO 开启：自动单次 Allow 兼容的 Pi 工具审批；其他确认和直接拒绝仍有效。')
-          : t('YOLO 关闭：不自动代答，遵循 Pi 当前会话设置；不额外增加 sPi 审批。')
+          ? t('YOLO 开启：自动单次允许兼容的工具确认；不修改后端权限，也不覆盖明确拒绝。')
+          : t('YOLO 关闭：不自动代答；不修改后端权限。')
 
   return (
     <header className={`titlebar${isMac ? ' mac' : ''}`} data-tab-key={activeTab?.key ?? ''}>

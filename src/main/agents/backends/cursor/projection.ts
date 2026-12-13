@@ -26,6 +26,7 @@ export class CursorProjection {
   private segmentText = ''
   private summaryCandidate?: string
   private calls = new Map<string, string>()
+  private acpToolNames = new Map<string, string>()
   private notices = new Set<string>()
   sawResult = false
   resultSucceeded = false
@@ -37,7 +38,7 @@ export class CursorProjection {
     this.notices.add(code); this.emit({ type: 'diagnostic', category: 'unsupported-event', code })
   }
   begin(text: string): void {
-    this.run++; this.block = 0; this.assistant = undefined; this.activeBlock = undefined; this.totalText = ''; this.contentCharacters = 0; this.segmentText = ''; this.summaryCandidate = undefined; this.calls.clear(); this.sawResult = false; this.resultSucceeded = false; this.resultError = 'unknown'
+    this.run++; this.block = 0; this.assistant = undefined; this.activeBlock = undefined; this.totalText = ''; this.contentCharacters = 0; this.segmentText = ''; this.summaryCandidate = undefined; this.calls.clear(); this.acpToolNames.clear(); this.sawResult = false; this.resultSucceeded = false; this.resultError = 'unknown'
     const message: AgentMessage = { id: `${this.prefix}:user:${this.run}`, role: 'user', complete: true, blocks: [{ id: `${this.prefix}:user:${this.run}:text`, messageId: `${this.prefix}:user:${this.run}`, kind: 'text', text, complete: true }] }
     this.messages.push(message); this.publish(message)
   }
@@ -76,6 +77,35 @@ export class CursorProjection {
       this.emit({ type: 'block', operation: 'replace', messageId: message.id, block })
     }
     this.activeBlock = undefined
+  }
+  acpSession(id: string): void { this.nativeId(id) }
+  acpResult(success: boolean, error = ''): void {
+    this.receive({ type: 'result', subtype: success ? 'success' : 'error', is_error: !success, result: this.totalText, error })
+  }
+  acpUpdate(value: Record<string, unknown>): void {
+    const kind = value.sessionUpdate
+    if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
+      const content = object(value.content)
+      if (content.type === 'text' && typeof content.text === 'string') this.text(content.text, kind === 'agent_message_chunk' ? 'text' : 'thinking')
+      else this.diagnostic('cursor-acp-unsupported-content')
+      return
+    }
+    if (kind !== 'tool_call' && kind !== 'tool_call_update') return
+    const id = value.toolCallId
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(id)) { this.diagnostic('cursor-acp-invalid-tool'); return }
+    let name = this.acpToolNames.get(id)
+    if (!name) {
+      if (this.acpToolNames.size >= CURSOR_TOOL_CALL_LIMIT) throw new CursorLimitError('tool-count-limit')
+      name = typeof value.kind === 'string' && /^[a-zA-Z][a-zA-Z0-9]{0,30}$/.test(value.kind) ? value.kind : 'tool'
+      this.acpToolNames.set(id, name)
+      this.receive({ type: 'tool_call', subtype: 'started', call_id: id, tool_call: { [`${name}ToolCall`]: { args: object(value.rawInput) } } })
+    }
+    if (value.status === 'completed' || value.status === 'failed') {
+      const tool = this.tools.find(item => item.id === this.calls.get(id))
+      if (tool?.status !== 'running') return
+      const output = Array.isArray(value.content) ? value.content.map(entry => object(object(entry).content)).filter(content => content.type === 'text').map(content => string(content.text)).join('\n') : ''
+      this.receive({ type: 'tool_call', subtype: 'completed', call_id: id, tool_call: { [`${name}ToolCall`]: { result: value.status === 'completed' ? { success: { output } } : { failure: { output } } } } })
+    }
   }
   receive(value: unknown): void {
     const event = object(value)

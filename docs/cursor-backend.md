@@ -2,12 +2,13 @@
 
 Status: initial CLI integration included starting with **0.5.1** (not in 0.4.3;
 0.5.0 was an unpublished candidate).
-Pi remains the first/default backend. Real Cursor-provider inference is still
-unverified; native/fixture tests do not substitute for it. No Cursor binary is
+Pi remains the first/default backend. The default CLI profile's real provider
+path remains unverified. ACP Preview has a separate authenticated chat check;
+fixture tests do not establish real approval coverage. No Cursor binary is
 bundled, installed or upgraded by sPi.
 
-状态：首轮 CLI 接入，从 **0.5.1** 起包含（0.4.3 不含，0.5.0 为未发布候选）。Pi 仍为默认后端；真实
-Cursor 服务端模型请求仍未验收，原生／夹具测试不能替代；sPi 不安装、升级或附带 CLI。
+状态：首轮 CLI 接入，从 **0.5.1** 起包含（0.4.3 不含，0.5.0 为未发布候选）。Pi 仍为默认后端；默认 CLI
+配置档的真实模型请求仍未验收，ACP 预览的真实聊天与夹具审批证据见下文。sPi 不安装、升级或附带 CLI。
 
 ## Usage / 使用
 
@@ -31,8 +32,9 @@ Cursor 服务端模型请求仍未验收，原生／夹具测试不能替代；s
 
 先自行安装并在终端登录 Cursor CLI；在左侧选择 **Cursor CLI** 后新建会话。
 首次发送前必须明确确认当前会话代际的无保护执行提示：它不是逐工具审批，不改变
-Cursor 原生权限或沙箱，也不会启用 YOLO。模型列表来自 CLI，自身配置仍由 Cursor
-管理；未在 GUI 明确选模型时，继续使用 CLI 原生配置。
+Cursor 原生权限或沙箱，也不会启用 YOLO。默认配置档 **Cursor CLI** 保留现有
+模型列表与非交互行为。在新会话的配置档下拉框选择 **Cursor ACP (Preview)**，
+可使用下文的手动确认与会话级 YOLO；该配置档使用 Cursor 当前原生模型设置。
 
 Discovery checks PATH (preferring the unambiguous `cursor-agent` name) and
 `~/.local/bin`, validates root `--help`, the dedicated `agent --help` shape and
@@ -47,7 +49,7 @@ brand. Real paths are deduplicated within a probe and failed discovery is cached
 for five seconds (a changed PATH/HOME invalidates the failure cache). No task,
 login or update command is used for discovery.
 
-## Support matrix / 支持范围
+## Default CLI profile support matrix / 默认 CLI 配置档支持范围
 
 | Feature | Current implementation |
 | --- | --- |
@@ -81,6 +83,42 @@ invent an empty native history or replay old messages to reconstruct it.
 
 续聊恢复使用 Cursor 的原生上下文，但 CLI 没有已验证的历史读取接口；界面会明确
 提示只展示本次打开后产生的输出，不把旧消息重发给模型来“补历史”。
+
+## Cursor ACP (Preview) / Cursor ACP 预览配置档
+
+**目标是复用 sPi 的聊天和审批交互，不是把 Cursor 的终端界面包装成聊天后端。**
+本机 `2026.09.02-c22c1a3` 的帮助只在 `--print` 下公开 `stream-json`；
+`persist` 公开的是持久会话的列出、连接和停止，并未公开结构化的审批请求／回复。
+原生 `--yolo` 是 `--force` 的别名，由 Cursor 自己决定是否运行命令，不等同于
+sPi 在同一审批点替用户批准。以上是该版本公开帮助的结论，不排除其他版本或官方
+接口提供额外能力。
+
+**已验证的接入入口：**同一版本的 `cursor-agent help acp` 确认可启动 ACP 服务，
+尽管根帮助没有列出该子命令。`npm run probe:cursor-cli -- --acp` 在临时目录和
+隔离环境下通过双向标准流完成 ACP v1 `initialize`，随后确认无凭据的 `session/new`
+返回认证错误。CLI 宣告会话加载、列表和图片能力；探针不把这些声明当成端到端结果。
+探针不登录、不发送模型任务。另一次已认证的临时工作区验证确认了真实 Cursor 首轮
+流式输出、同一会话 ID 续聊，以及服务器在结束后需要由宿主回收。真实标记文件任务
+直接执行、没有发出 `session/request_permission`；审批往返目前只在协议夹具和正式
+Electron GUI 上完成了验收，不能保证实际 Cursor 对某项操作一定会发出确认。
+
+**sPi YOLO 的产品语义：**由用户按会话开启；后端发出可回答的工具确认时，sPi
+替用户选择「仅本次允许」或等价的继续选项。不因 YOLO 开关而更改后端权限、沙箱
+或信任配置，不选择「始终允许」。后端原本就允许的操作无需回答；明确拒绝的操作
+没有可代答的确认，保留原拒绝。换句话说，不同后端权限预设不改变 sPi 的**代答
+规则**，但仍可能改变后端是否发出确认或允许执行。只有当前调用的确认可以代答；
+缺少可识别的一次性允许选项时不会自动批准。对于仅提供持久操作或格式歧义的请求，
+sPi 回复取消，不将其模拟为一次性同意。
+
+- **传输：**专用帮助确认后，固定启动 `cursor-agent acp`；每轮一个受管进程，
+  使用 ACP v1 的双向标准流。续聊用观测到的会话 ID 调用 `session/load`，不重放
+  提示、不重复呈现加载期间的历史。ACP 预览没有自动回退到 CLI 或 PTY。
+- **审批：**原生请求映射到通用审批卡片。每条回复绑定活动进程和请求，只可提交
+  一次；停止、关闭、界面丢失和超时不会导致迟到的允许。已验证范围为原生确认的
+  代答能力，不是覆盖 Shell、文件写入、MCP 等所有路径的执行前保护。仍保留独立的
+  执行风险确认，不使用原生强制放行，也不修改原生权限。
+- **尚未对齐：**模型选择、历史浏览、斜杠命令、附件、上下文用量及当前轮
+  Steer／Follow up 不属于本预览支持范围。正常排队仍通过已有 Outbox 实现。
 
 ## Boundaries / 实现边界
 
@@ -173,6 +211,7 @@ npm run test:cursor-backend
 npm run test:cursor-gui-smoke
 npm run test:cursor-remote-smoke
 npm run probe:cursor-cli  # optional installed-CLI, isolated no-auth parser check
+npm run probe:cursor-cli -- --acp  # optional installed-CLI, isolated no-auth ACP handshake
 npm run typecheck
 npm run test:agent
 npm run build && npm run test:agent-built

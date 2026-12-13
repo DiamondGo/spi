@@ -6,6 +6,37 @@ const rootCommands = ['agent', 'help', 'status', 'whoami', 'logout', 'update', '
 const hidden = new Set(['upgrade', 'hidden-fixture-side-effect', 'whoami', 'rule'])
 const rootHelp = 'Usage: cursor-agent [options] [command] [prompt...]\n\nStart the Cursor Agent\n\nOptions:\n  --print --output-format stream-json --stream-partial-output --resume --model --list-models\n\nCommands:\n' + rootCommands.filter(name => !hidden.has(name)).map(name => '  ' + (name === 'agent' ? 'agent [prompt...]' : name === 'status' ? 'status|whoami' : name === 'generate-rule' ? 'generate-rule|rule' : name) + '  Synthetic command').join('\n')
 const chatHelp = 'Usage: cursor-agent agent [options] [prompt...]\n\nStart the Cursor Agent\n\nOptions:\n  -h, --help  Display help for command'
+if (args.join(' ') === 'help acp') { console.log('Usage: agent acp [options]\n\nStart the Cursor Agent as an ACP (Agent Client Protocol) server'); return }
+if (args.join(' ') === 'acp') {
+  let sessionId, prompt
+  const send = frame => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const result = (id, value) => send({ id, result: value })
+  const log = value => fs.appendFileSync('cursor-acp-fixture.jsonl', JSON.stringify(value) + '\n')
+  const update = value => send({ method: 'session/update', params: { sessionId, update: value } })
+  const text = text => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const { id, method, params, result: response } = JSON.parse(line)
+    log({ id, method, params, response })
+    if (method === 'initialize') result(id, { protocolVersion: 1, agentCapabilities: { loadSession: true } })
+    else if (method === 'session/new' || method === 'session/load') {
+      sessionId = params.sessionId ?? randomUUID()
+      if (method === 'session/load') text('HISTORY REPLAY')
+      result(id, { sessionId })
+    } else if (method === 'session/prompt' && params.sessionId === sessionId) {
+      prompt = params.prompt[0].text
+      text('ACP 流式 ')
+      if (prompt === 'direct') { text('done'); result(id, { stopReason: 'end_turn' }); process.on('SIGTERM', () => process.exit(143)); setInterval(() => {}, 100); return }
+      const option = (optionId, kind, name = kind) => ({ optionId, name, kind })
+      send({ id: 'perm-1', method: 'session/request_permission', params: { sessionId: prompt === 'foreign' ? randomUUID() : sessionId,
+        toolCall: { toolCallId: 'fixture-tool', ...(prompt === 'deny' ? {} : { title: 'Write a marker' }) }, options: [option('always', 'allow_always', 'Always allow'),
+          option('deny', 'reject_once', 'Allow'), option('one', 'allow_once', 'Continue'), ...(prompt === 'ambiguous' ? [option('two', 'allow_once')] : [])] } })
+    } else if (id === 'perm-1' && response) {
+      if (response.outcome.optionId === 'one') fs.writeFileSync('cursor-acp-marker', 'allowed once')
+      text('ended'); result(3, { stopReason: 'end_turn' })
+    } else process.exitCode = 1
+  })
+  return
+}
 // Model Commander's option/operand split AND its later root subcommand dispatch.
 // -- does not stop the second stage. Only the dedicated agent action is a leaf.
 const operands = []

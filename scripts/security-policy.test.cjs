@@ -17,6 +17,28 @@ async function runtime(files={},pkg={version:'0.3.5'},helper='// installer'){
   const report=evaluateAudit(clean,lock,'0.3.5')
   assert.equal(report.exceptionUsed,false);assert.deepEqual(report.acceptedAdvisories,[])
  })
+ await test('only the build-only plist@3.1.0 binary-parser advisory is accepted, and only on its exact terms',()=>{
+  const plistLeaf={name:'plist',dependency:'plist',severity:'high',url:'https://github.com/advisories/GHSA-rwwr-mcmf-whxp',range:'<5.0.1'}
+  const plist=()=>({audit:{auditReportVersion:2,metadata:{vulnerabilities:{high:3,critical:0,moderate:1}},vulnerabilities:{
+    plist:{severity:'high',nodes:['node_modules/plist'],via:[{...plistLeaf}]},
+    '@electron/osx-sign':{severity:'high',nodes:['node_modules/@electron/osx-sign'],via:['plist']},
+    'app-builder-lib':{severity:'high',nodes:['node_modules/app-builder-lib'],via:['@electron/osx-sign','plist','minimatch']},
+    minimatch:{severity:'moderate',nodes:['node_modules/minimatch'],via:[{name:'minimatch',severity:'moderate',url:'https://github.com/advisories/GHSA-moderate'}]}}},
+    lock:{packages:{'node_modules/plist':{version:'3.1.0',dev:true},'node_modules/@electron/osx-sign':{dev:true},'node_modules/app-builder-lib':{dev:true},'node_modules/minimatch':{dev:true}}}})
+  const {audit,lock}=plist(),report=evaluateAudit(audit,lock,'0.5.5')
+  assert.equal(report.exceptionUsed,true);assert.deepEqual(report.acceptedAdvisories,['https://github.com/advisories/GHSA-rwwr-mcmf-whxp'])
+  for(const change of [
+    x=>{x.lock.packages['node_modules/plist'].version='5.0.0'},
+    x=>{x.lock.packages['node_modules/app-builder-lib/node_modules/plist']={version:'5.0.0',dev:true}},
+    x=>{x.lock.packages['node_modules/plist'].dev=false},
+    x=>{x.lock.packages['node_modules/app-builder-lib'].dev=false},
+    x=>{x.audit.vulnerabilities.plist.via[0].range='<6.0.0'},
+    x=>{x.audit.vulnerabilities.plist.via.push({...plistLeaf,url:'https://github.com/advisories/GHSA-other'})},
+    x=>{x.audit.vulnerabilities.minimatch.via[0].severity='high'}
+  ]){const x=plist();change(x);assert.throws(()=>evaluateAudit(x.audit,x.lock,'0.5.5'),/Unapproved high audit findings/)}
+  const critical=plist();critical.audit.metadata.vulnerabilities.critical=1
+  assert.throws(()=>evaluateAudit(critical.audit,critical.lock,'0.5.5'),/critical/)
+ })
  await test('critical findings and mismatched severity counts always block',()=>{
   const x=fixture();x.audit.metadata.vulnerabilities.critical=1;x.audit.metadata.vulnerabilities.high=0;x.audit.vulnerabilities={picomatch:{severity:'critical',nodes:[],via:[]}}
   assert.throws(()=>evaluateAudit(x.audit,x.lock,'0.3.5'),/critical/)

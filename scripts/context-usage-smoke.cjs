@@ -9,8 +9,9 @@ module.exports=async function({app,waitFor,pass,fill,artifacts}){
  await waitFor(()=>evaluate(`!!document.querySelector('${button}') && !document.querySelector('${button}').disabled`),'context control ready')
  const geo=await evaluate(`(()=>{const a=document.querySelector('.tb-thinking').closest('.tb-choice').getBoundingClientRect(),b=document.querySelector('${button}').getBoundingClientRect();return{thinkingRight:a.right,contextLeft:b.left}})()`)
  assert.ok(geo.contextLeft>=geo.thinkingRight)
- await evaluate(`document.querySelector('${button}').click()`)
- await waitFor(()=>evaluate(`document.querySelector('[data-error-kind="operation"]')?.textContent.includes('当前无法执行此操作')`),'empty-session error')
+ // A slow runner can re-render the control disabled between the readiness check and the click,
+ // which drops the click. Click again only while it is idle and the error has not appeared.
+ await waitFor(()=>evaluate(`(()=>{if(document.querySelector('[data-error-kind="operation"]')?.textContent.includes('当前无法执行此操作'))return true;const b=document.querySelector('${button}');if(b&&!b.disabled&&b.getAttribute('aria-busy')!=='true')b.click();return false})()`),'empty-session error')
  assert.equal(records().length,0)
  await evaluate(`document.querySelector('[data-error-notice] button').click()`)
  pass('context indicator sits to the right of Thinking; empty compaction fails safely without a prompt')

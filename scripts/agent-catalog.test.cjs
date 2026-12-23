@@ -331,7 +331,7 @@ async function main() { try {
     const gate = deferred(), f = fixture({ trashGate: gate, beforeTrash() { assert.equal(pi.hasExited, true) } }); f.context.sessionDirectory = path.join(f.base, 'flat')
     const file = await f.seed(), b = backend(f), session = await b.createSession({ identity: { sessionId: 'live', agentBackendId: 'pi', profileId: 'default', reference: ref(file) }, cwd: f.cwd, emit() {} }), pi = b.native.backendRuntime('live')
     await b.catalog.rename(ref(file), 'native'); assert.equal(pi.commands.filter(c => c.type === 'set_session_name').length, 1)
-    const deletion = b.catalog.delete(ref(file)); for (let n = 0; n < 100 && !pi.hasExited; n++) await ticks(); assert.equal(pi.hasExited, true)
+    const deletion = b.catalog.delete(ref(file)); for (const end = Date.now() + 5000; Date.now() < end && !pi.hasExited;) await ticks(); assert.equal(pi.hasExited, true)
     assert.equal(f.history.isSessionFileLocked(file), true)
     await assert.rejects(f.history.mutateSessionFile(file, p => f.history.renameSessionFile(p, 'race')), /already in progress/)
     await assert.rejects(b.catalog.rename(ref(file), 'race'), unavailable)

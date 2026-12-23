@@ -1781,12 +1781,12 @@ export class AgentStore {
     )
   }
 
-  async refreshSessionMetadata(tabKey: string, target: AgentSessionTarget): Promise<void> {
+  async refreshSessionMetadata(tabKey: string, target: AgentSessionTarget, only?: { models: boolean; commands: boolean }): Promise<void> {
     const tab = this.state.tabs[tabKey]
     if (!tab?.binding || tab.binding.generation !== target.generation) return
     const caps = tab.snapshot?.capabilities
 
-    if (!caps || canRequestAgentCapability(caps.optional.models) || caps.optional.models.level === 'unknown') {
+    if ((!only || only.models) && (!caps || canRequestAgentCapability(caps.optional.models) || caps.optional.models.level === 'unknown')) {
       this.patchTab(tabKey, t => ({ ...t, ui: { ...t.ui, modelsLoading: true } }))
       try {
         const res = await this.ports.api.models(target)
@@ -1807,7 +1807,7 @@ export class AgentStore {
       }
     }
 
-    if (!caps || caps.optional.commands.level === 'supported' || caps.optional.commands.level === 'unknown') {
+    if ((!only || only.commands) && (!caps || caps.optional.commands.level === 'supported' || caps.optional.commands.level === 'unknown')) {
       try {
         const res = await this.ports.api.commands(target)
         if (res.ok) {
@@ -1822,7 +1822,7 @@ export class AgentStore {
       }
     }
 
-    if (!caps || caps.optional.contextUsage.level === 'supported' || caps.optional.contextUsage.level === 'unknown') {
+    if (!only && (!caps || caps.optional.contextUsage.level === 'supported' || caps.optional.contextUsage.level === 'unknown')) {
       try {
         const res = await this.ports.api.contextUsage(target)
         if (res.ok) {
@@ -1980,14 +1980,11 @@ export class AgentStore {
     }
 
     // Backends that connect asynchronously prove models/commands only after the first metadata read.
-    const before = tab.snapshot
-    let discovered = false
-    if (event.change.type === 'capabilities') {
-      const optional = event.change.capabilities.optional
-      discovered = (['models', 'commands', 'contextUsage'] as const).some(name => before?.capabilities.optional[name].level !== optional[name].level)
-    } else if (event.change.type === 'state') discovered = event.change.state.ready && before?.state.ready === false
-    if (discovered && sync.status === 'ready') {
-      void this.refreshSessionMetadata(key, { sessionId: event.sessionId, generation: event.generation })
+    if (event.change.type === 'capabilities' && sync.status === 'ready') {
+      const next = event.change.capabilities.optional, previous = tab.snapshot?.capabilities.optional
+      const models = canRequestAgentCapability(next.models) && !canRequestAgentCapability(previous?.models)
+      const commands = next.commands.level === 'supported' && previous?.commands.level !== 'supported'
+      if (models || commands) void this.refreshSessionMetadata(key, { sessionId: event.sessionId, generation: event.generation }, { models, commands })
     }
 
     if (sync.status === 'resync-required' && event.change.type === 'state' && event.change.state.transport.status === 'healthy' && this.state.connected && (sync.reason === 'disconnected' || sync.reason === 'conflict')) {

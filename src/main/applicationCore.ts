@@ -89,7 +89,7 @@ export function createApplicationCore(dependencies: ApplicationCoreDependencies)
 function startApplicationCore(dependencies: ApplicationCoreDependencies, services: ApplicationServices, registerDispose: (dispose: () => Promise<void>) => void) {
   const { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, screen, shell } = dependencies.electron
   const { findPi, loadManualPiPath, saveManualPiPath, loadManualNodePath, saveManualNodePath, createPiSessionHistory,
-    join, resolve, realpathSync, mkdirSync, readdir, randomUUID, PiAgentBackend, CursorAgentBackend, AgentManager, YoloPolicy, SettingsStore, themeChrome, QuitController, AppUpdates, installerRunner,
+    join, resolve, realpathSync, mkdirSync, readdir, randomUUID, PiAgentBackend, CursorAgentBackend, AgyAgentBackend, AgentManager, YoloPolicy, SettingsStore, themeChrome, QuitController, AppUpdates, installerRunner,
     trackManagedRuntime, updateRoot, translate, TerminalManager, launchDirectory, loadWindowState, trackWindowState,
     ApiRegistry, DevTunnelsBackend, LoopbackBackend, electronSecretStorage, loadOrCreateIdentity, RemoteHostService, createAgentRemoteClient,
     registerAgentWorkspace, createAgentHostProtocol, createAgentStateStore, createAgentBootstrap, createAgentRemoteMetadata, AGENT_STATE_CHANGED, AGENT_STATE_CHANNELS, decodeAgentCall, remoteFailure } = services
@@ -262,6 +262,7 @@ function startApplicationCore(dependencies: ApplicationCoreDependencies, service
       nodePath: loadManualNodePath
     })
     new CursorAgentBackend({ manager: owner, hasUi })
+    new AgyAgentBackend({ manager: owner, hasUi, settingsFile: join(paths.userData, 'agy-sessions.json') })
     agentManager = owner
     return owner
   }

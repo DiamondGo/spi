@@ -29,6 +29,12 @@ const notificationLabels: Readonly<Record<string, string>> = {
   'cursor-history-unavailable': 'Cursor CLI 无法读取续聊前的历史；只显示本次打开后产生的输出。',
   'cursor-launcher-unavailable': 'Cursor CLI 启动器已被替换或移除，无法重新定位；请确认 Cursor CLI 已安装后重试。',
   'cursor-turn-limit': 'Cursor CLI 单轮输出超过资源上限，已停止本轮；尚未确认外部工具已经结束。可以重试或继续下一轮。',
+  'agy-connect-timeout': 'agy 没有在限定时间内完成连接，常见原因是 agy 暂时无法访问 Google 服务。可以点击“恢复会话”重试。',
+  'agy-connect-failed': 'agy 未能打开此会话（启动失败、未登录或会话已不存在）。可以点击“恢复会话”重试。',
+  'agy-exited': 'agy 进程已意外退出；可以点击“恢复会话”重新加载此会话。',
+  'agy-models-unavailable': 'agy 没有返回可用模型列表，暂时无法切换模型；可以点击“恢复会话”重试。',
+  'agy-model-restore-failed': '无法恢复此会话上次选择的模型，本次使用 agy 的默认模型。',
+  'agy-stop-forced': 'agy 在 15 秒内没有响应停止请求，已强制结束 agy 进程；可以点击“恢复会话”重新加载此会话。',
 }
 const syncReasonLabels: Record<AgentSyncReason, string> = {
   initializing: '同步原因：正在初始化', gap: '同步原因：事件序号缺口',

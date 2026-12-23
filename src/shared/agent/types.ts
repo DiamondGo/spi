@@ -38,6 +38,8 @@ export interface AgentCapability {
 }
 /** historyDelete scope: removes sPi tabs/pins/layout references and closes the live session; native history is kept. */
 export const AGENT_HISTORY_FORGET_SCOPE = 'spi.forget-references'
+/** historyDelete scope: the backend deletes its own history immediately, without a recoverable trash. */
+export const AGENT_HISTORY_PERMANENT_DELETE_SCOPE = 'native.permanent-delete'
 export interface AgentCapabilities {
   core: {
     submit: AgentCapability

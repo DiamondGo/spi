@@ -160,6 +160,9 @@ if (process.argv[2] !== '--isolated' && process.argv[2] !== '--import-probe') {
           CursorAgentBackend: class extends services.CursorAgentBackend {
             constructor(config) { super({ ...config, resolveLauncher: async () => { throw Error('isolated Cursor unavailable') } }) }
           },
+          AgyAgentBackend: class extends services.AgyAgentBackend {
+            constructor(config) { super({ ...config, resolveLauncher: async () => { throw Error('isolated agy unavailable') } }) }
+          },
           // Sandbox overrides are a test-host composition choice, not a default core policy.
           PiAgentBackend: options.runtimeEnvironment ? class extends RecordingBackend {
             constructor(config) { super({ ...config, runtimeEnvironment: { ...options.runtimeEnvironment } }) }

@@ -7,6 +7,8 @@
 > **0.5.2 (GitHub and npm public):** [Choose a new session's backend beside the model picker; YOLO moves to the right of context usage](docs/releases/0.5.2.md). Unused sessions can switch Pi/Cursor CLI before their first send without losing drafts or attachments; used/history sessions stay locked. Temporary readiness/sync failures remain retryable and cancelled switches show a reason. All four native targets and anonymous downloads are verified on GitHub; npm 0.5.2 is public/latest, with the exact reviewed payload and pinned/latest isolated Pi installs verified. The [standard Agent workspace, state file and remote v3 protocol](docs/releases/0.4.0.md) are unchanged.
 
 > **Cursor safety boundary:** The [Cursor CLI backend](docs/cursor-backend.md) requires your own installed/authenticated CLI and explicit unprotected-execution consent. It has no sPi per-tool approval channel, does not enable YOLO or bypass Cursor permissions, and Stop cannot confirm that external tools have ended. Paired remote controllers can confirm execution on the host. Synthetic CLI/GUI tests do not establish real Cursor-provider acceptance.
+>
+> **agy (Antigravity CLI) backend:** The [agy backend](docs/agy-backend.md) uses your own installed/signed-in `agy` through `agy acp`, with history, per-session models, mode, images, slash commands, context usage, Stop and recovery. Like Cursor it needs explicit unprotected-execution consent and sPi cannot gate what agy's own settings allow. Deleting an agy session is permanent.
 
 ## Features
 

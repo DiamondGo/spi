@@ -1979,6 +1979,17 @@ export class AgentStore {
       }
     }
 
+    // Backends that connect asynchronously prove models/commands only after the first metadata read.
+    const before = tab.snapshot
+    let discovered = false
+    if (event.change.type === 'capabilities') {
+      const optional = event.change.capabilities.optional
+      discovered = (['models', 'commands', 'contextUsage'] as const).some(name => before?.capabilities.optional[name].level !== optional[name].level)
+    } else if (event.change.type === 'state') discovered = event.change.state.ready && before?.state.ready === false
+    if (discovered && sync.status === 'ready') {
+      void this.refreshSessionMetadata(key, { sessionId: event.sessionId, generation: event.generation })
+    }
+
     if (sync.status === 'resync-required' && event.change.type === 'state' && event.change.state.transport.status === 'healthy' && this.state.connected && (sync.reason === 'disconnected' || sync.reason === 'conflict')) {
       // Fresh proven RPC activity wakes one read-only snapshot after an unresponsive read failed.
       // The replica stays frozen until that snapshot succeeds; never replay user actions.

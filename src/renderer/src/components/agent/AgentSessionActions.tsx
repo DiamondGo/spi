@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { AgentSessionTarget } from '../../../../shared/agent/api'
-import { AGENT_HISTORY_FORGET_SCOPE, type AgentPersistentReference } from '../../../../shared/agent/types'
+import { AGENT_HISTORY_FORGET_SCOPE, AGENT_HISTORY_PERMANENT_DELETE_SCOPE, type AgentPersistentReference } from '../../../../shared/agent/types'
 import type { AgentStore, AgentTabState } from '../../agentStore'
 import { localizeAgentError, useAgentLanguage, useAgentT } from './agentI18n'
 import { AgentContextMenu, agentMenuPosition, type AgentMenuPosition } from './AgentIcons'
@@ -191,11 +191,14 @@ export function AgentSessionActionDialog({
   const multi = targets.length > 1
   const backends = store.getState().backends
   const forgetBackends = new Set<string>()
+  const permanentBackends = new Set<string>()
   let trashes = false
   for (const item of targets) {
     if (!item.reference) continue
     const backend = backends.find(b => b.agentBackendId === item.reference!.agentBackendId)
-    if (backend?.capabilities.optional.historyDelete.scope.includes(AGENT_HISTORY_FORGET_SCOPE)) forgetBackends.add(backend.label)
+    const scope = backend?.capabilities.optional.historyDelete.scope
+    if (scope?.includes(AGENT_HISTORY_FORGET_SCOPE)) forgetBackends.add(backend!.label)
+    else if (scope?.includes(AGENT_HISTORY_PERMANENT_DELETE_SCOPE)) permanentBackends.add(backend!.label)
     else trashes = true
   }
   const ref = useRef<HTMLDialogElement>(null)
@@ -446,6 +449,14 @@ export function AgentSessionActionDialog({
                 )}
               </p>
             ))}
+            {[...permanentBackends].map(backend => (
+              <p key={backend} data-delete-scope="permanent">
+                {t(
+                  '{backend} 会话将被永久删除，不经过回收站，无法恢复；正在运行的任务会停止，草稿及待发送消息将丢弃。项目文件不会删除。',
+                  { backend }
+                )}
+              </p>
+            ))}
           </>
         )}
         {(pendingCleanups.length > 0 || pendingNoticeWithoutId) && (
@@ -492,7 +503,7 @@ export function AgentSessionActionDialog({
               className={mode === 'delete' ? 'danger' : undefined}
               disabled={busy || (mode === 'rename' && !name.trim())}
             >
-              {t(busy ? '处理中…' : mode === 'rename' ? '保存名称' : trashes ? '移入回收站' : '从 sPi 移除')}
+              {t(busy ? '处理中…' : mode === 'rename' ? '保存名称' : permanentBackends.size ? '永久删除' : trashes ? '移入回收站' : '从 sPi 移除')}
             </button>
           )}
         </div>

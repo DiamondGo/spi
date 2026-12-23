@@ -72,7 +72,7 @@ export function AgentSessionHealthBanner({
   } else if (mode === 'recovery-failed') {
     healthLabel = t('会话恢复失败，可重试恢复或关闭会话。')
   } else if (transport === 'exited') {
-    healthLabel = t('Pi 进程已退出，可恢复原会话。')
+    healthLabel = t(tab.agentBackendId === 'pi' ? 'Pi 进程已退出，可恢复原会话。' : '后端进程已退出，可恢复原会话。')
   } else if (transport === 'unresponsive') {
     healthLabel = t('Pi RPC 未响应，待发送队列已暂停。请检查或恢复会话。')
   } else if (stalled) {
@@ -291,7 +291,9 @@ export function AgentRecoveryDialog({
         <h2 id={heading}>{t('恢复会话')}</h2>
         <p>
           {t(
-            '恢复将终止当前 Pi 进程并重新加载已保存的会话。草稿和待发送消息会保留，队列保持暂停，不会自动重发。外部工具可能仍在运行，请先检查。继续？'
+            tab.agentBackendId === 'pi'
+              ? '恢复将终止当前 Pi 进程并重新加载已保存的会话。草稿和待发送消息会保留，队列保持暂停，不会自动重发。外部工具可能仍在运行，请先检查。继续？'
+              : '恢复将终止当前后端进程并重新加载已保存的会话。草稿和待发送消息会保留，队列保持暂停，不会自动重发。外部工具可能仍在运行，请先检查。继续？'
           )}
         </p>
         {errorText && (

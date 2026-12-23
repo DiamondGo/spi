@@ -83,6 +83,7 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
       Object.assign(services,load('src/shared/agent/bootstrap.ts'))
       services.findPi=async()=>'/test/pi'
       services.CursorAgentBackend=class {} // Passive registration is unrelated to the close/settings fixture.
+      services.AgyAgentBackend=class {}
       return services
     } }
     if (name === './settings') return { SettingsStore, themeChrome }

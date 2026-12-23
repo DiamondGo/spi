@@ -7,6 +7,8 @@
 > **0.5.2（GitHub 与 npm 均已公开）：**[模型旁新增新会话 backend 选择，YOLO 移至用量右侧](docs/releases/0.5.2.md)。全新会话首次发送前可切换 Pi／Cursor CLI，保留草稿和附件；已使用／历史会话锁定。临时同步／就绪异常恢复后可重试，取消切换会显示原因。GitHub 四平台原生门禁及匿名附件校验已通过；npm 0.5.2 已公开且为 latest，公开载荷及固定版本／latest 隔离 Pi 安装均已验收。[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)保持不变。
 
 > **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI，发送前明确确认无保护执行风险；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
+>
+> **agy（Antigravity CLI）后端：**[agy 后端](docs/agy-backend.md)通过 `agy acp` 使用你自己安装并登录的 agy，支持历史、按会话选模型、模式、图片、斜杠命令、上下文用量、停止和恢复。与 Cursor 一样需要明确确认无保护执行，sPi 无法拦截 agy 自身设置已允许的操作。删除 agy 会话不可恢复。
 
 ## 功能
 

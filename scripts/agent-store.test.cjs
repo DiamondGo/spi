@@ -762,6 +762,31 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       store.dispose()
     })
 
+    await check('a target that connects in the background is switched to while connecting, keeping the draft', async () => {
+      const h = createHostHarness()
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
+      await store.initialize()
+      const source = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/new' })
+      store.setDraft(source.key, 'waiting draft')
+      const open = h.api.open
+      let target
+      h.api.open = async request => {
+        const result = await open(request)
+        if (result.ok && request.agentBackendId === 'fixture-b') {
+          target = h.sessionsById.get(result.value.sessionId)
+          target.state.ready = false; target.state.transport = { status: 'connecting' }
+          target.publishState()
+        }
+        return result
+      }
+      const next = await store.selectBackend(source.key, 'fixture-b')
+      assert.ok(next); assert.equal(next.agentBackendId, 'fixture-b'); assert.equal(next.ui.draft, 'waiting draft')
+      assert.equal(store.canSelectBackend(next.key), true, 'still unused while connecting')
+      target.state.transport = { status: 'exited' }; target.publishState(); await tick()
+      assert.equal(store.canSelectBackend(next.key), false, 'a failed connection is not a replaceable empty session')
+      store.dispose()
+    })
+
     await check('post-open readiness failures explain cancellation, retain drafts, clean up replacements and remain retryable', async () => {
       for (const failure of ['source-not-ready', 'target-not-ready', 'target-snapshot-failed']) {
         const h = createHostHarness()

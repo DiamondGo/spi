@@ -13,6 +13,17 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   await waitFor(() => app.eval(`document.querySelector('.agent-backend-picker [data-control="backend"]').value==='agy'&&!document.querySelector('.btn-new').disabled`), 'agy selected for new session')
   await app.eval(`document.querySelector('.btn-new').click()`)
   await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='agy'&&!!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'agy session with explicit unprotected consent')
+  // The title-bar switch must not wait for agy to finish connecting.
+  fs.writeFileSync(path.join(dir, 'marker-slow-open'), '')
+  for (const backend of ['pi', 'agy']) {
+    const previousId = await app.eval(`document.querySelector('.session-tab.active').dataset.sessionId`)
+    await waitFor(() => app.eval(`!document.querySelector('.titlebar [data-control="backend"]').disabled`), 'fresh session backend selectable before ' + backend)
+    await app.eval(`(()=>{const picker=document.querySelector('.titlebar [data-control="backend"]');picker.value=${JSON.stringify(backend)};picker.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+    await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId===${JSON.stringify(backend)}&&document.querySelector('.session-tab.active')?.dataset.sessionId!==${JSON.stringify(previousId)}`), 'title-bar switched to ' + backend)
+    assert.equal(await app.eval(`!!document.querySelector('[data-error-kind="operation"]')`), false)
+  }
+  await waitFor(() => app.eval(`!!document.querySelector('[data-health-status="connecting"]')`), 'agy connecting banner after the switch')
+  fs.rmSync(path.join(dir, 'marker-slow-open'))
   const id = await app.eval(`document.querySelector('.session-tab.active').dataset.sessionId`)
   await waitFor(async () => (await H.pollSnapshot(app, id))?.state.ready, 'agy connected')
   await waitFor(() => app.eval(`!document.querySelector('.titlebar select[data-control="model"]').disabled&&document.querySelectorAll('.titlebar select[data-control="model"] option').length===3`), 'per-session model picker enabled')

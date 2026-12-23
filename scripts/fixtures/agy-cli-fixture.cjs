@@ -91,6 +91,7 @@ async function receive(frame) {
     case 'initialize': return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: !marker('no-images') }, sessionCapabilities: { list: {}, load: {} } }, agentInfo: { name: 'Fixture ACP', version: '1.6.3-fixture' } })
     case 'session/new': {
       if (marker('hang-open')) return
+      if (marker('slow-open')) await sleep(1500)
       const id = randomUUID(), state = { cwd: frame.params.cwd, model: 'fx-neon-high', mode: 'default', used: 0 }
       const store = load(); store[id] = { id, cwd: frame.params.cwd, title: '', updatedAt: new Date().toISOString(), history: [] }; save(store)
       sessions.set(id, state); return reply(opened(id, state))

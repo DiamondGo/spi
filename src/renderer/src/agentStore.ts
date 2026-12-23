@@ -208,11 +208,13 @@ function hasSessionUsage(snapshot: AgentSessionSnapshot | null): boolean {
 
 function isEmptyNewSession(tab: AgentTabState): boolean {
   const snapshot = tab.snapshot
+  // A backend that connects in the background (agy) is replaceable while still connecting: nothing ran yet.
+  const transport = snapshot?.state.transport.status
+  const live = snapshot?.state.ready ? transport === 'healthy' : transport === 'connecting'
   return Boolean(
     tab.ui.backendSelectable && tab.binding && tab.healthMode === 'active' &&
     tab.synchronization.status === 'ready' && snapshot && !hasSessionUsage(snapshot) &&
-    snapshot.state.lifecycle === 'open' && snapshot.state.ready &&
-    snapshot.state.transport.status === 'healthy' &&
+    snapshot.state.lifecycle === 'open' && live &&
     (snapshot.state.compaction.status === 'idle' ||
       snapshot.state.compaction.status === 'unknown' && snapshot.capabilities.optional.compaction.level === 'unsupported')
   )

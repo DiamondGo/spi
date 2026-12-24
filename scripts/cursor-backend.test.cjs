@@ -175,7 +175,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(s.messages[0].blocks[0].text, 'edit file')
       assert.match(assistantText(s), /你好🙂 echo: edit file mode: plan done/)
       assert.equal(s.tools[0].name, 'write_file'); assert.equal(s.tools[0].status, 'succeeded')
-      assert.equal(s.state.displayName, 'Cursor edit file...')
+      await until(() => again.manager.currentSessionSnapshot(again.id).state.displayName === 'Cursor edit file...', 'reloaded native title')
       assert.equal(acpJournal(again).filter(x => x.method === 'session/load').length, 1)
     })
     await check('images, large prompts over 64 KiB, slash commands and optional usage updates work natively', async () => {

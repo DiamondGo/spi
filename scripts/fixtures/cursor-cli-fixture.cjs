@@ -179,8 +179,8 @@ async function receive(frame) {
       const state = { cwd: frame.params.cwd, model: 'fx-opus[context=300k]', mode: 'agent', used: 2000 }
       sessions.set(saved.id, state)
       for (const value of saved.history) update(saved.id, value, false)
-      reply(opened(saved.id, state))
       if (saved.title) update(saved.id, { sessionUpdate: 'session_info_update', title: saved.title }, false)
+      reply(opened(saved.id, state))
       return
     }
     case 'session/list': {

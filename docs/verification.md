@@ -1,5 +1,13 @@
 # Distribution verification / 分发验收
 
+## 0.5.6: GitHub and npm public; pinned/latest installations verified
+
+- [GitHub v0.5.6](https://github.com/DiamondGo/spi/releases/tag/v0.5.6) is public/stable and latest, from source **`d844ad41534234beaff709deeba50b39f9731a2e`**. It fixes switching a fresh session to agy from the title bar.
+- [Native release 51457385642](https://github.com/DiamondGo/spi/actions/runs/51457385642) passed all four native targets and publication on that source. Intel Mac needed one bounded rerun without source edits after the Cursor remote smoke timed out waiting for the promoted viewer's composer (also seen once during 0.5.5); Apple Silicon waited one cycle for GitHub's constrained macOS arm64 runners.
+- All **11 public assets** were fetched without authentication and matched `SHA256SUMS`. The manifest is 0.5.6 and the Apple Silicon build report names the released source. The public standalone helper equals the npm package's bundled installer, SHA-256 `98b0df89f11355cbd5cb8593dd42337ab5346630cba07753b1583ae09b748012`. The release audit had no high/critical findings, so the plist exception was not used.
+- **npm `spi-agent-gui@0.5.6` is public and npm latest is 0.5.6.** The maintainer published the reviewed tarball. The anonymously downloaded public tarball is byte-identical: **75,176 bytes**, SHA-256 `bc9a821a3dbd7936517a13893b45e06d904be788014183775e6a6cbca29bf660`, SHA-1 `ece5314013589fe00201b88a4636bc99edb0cb22`, seven files and no desktop binaries.
+- Both actual `pi install npm:spi-agent-gui@0.5.6` and unversioned `pi install npm:spi-agent-gui` passed in independent isolated Linux x64 HOME/XDG/Agent profiles with empty npm configurations. Both registered the requested package, selected runtime 0.5.6 (`spi --version`) and recorded the installed linux-x64 archive SHA-256 `4331291542081ddcaecfdb3a24188770c73c11169c71360b63cfc8365db64d96`, equal to the manifest. The npm-installed runtime passed the agy GUI smoke, including the title-bar switch to a deliberately slow synthetic agy. These are isolated local profiles, not containers or Mac runs.
+
 ## 0.5.5: GitHub and npm public; pinned/latest installations verified
 
 - [GitHub v0.5.5](https://github.com/DiamondGo/spi/releases/tag/v0.5.5) is public/stable and latest, from source **`40ed39e696c61e90c8d402c9af0139e05a8470df`**. Before anything was published, the release tag was moved (user approved) across fixes for new upstream audit findings (Vite 6.4.6; a user-approved build-only exception for the plist@3.1.0 binary-parser advisory) and a click race in the context-usage GUI smoke that also reproduces on 0.5.4 under CPU load.

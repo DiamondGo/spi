@@ -4,7 +4,7 @@
 
 **sPi（Simple Pi Agent GUI）** 是基于 Electron + React 的 **Pi Coding Agent 桌面客户端**。每个打开的会话使用独立 Pi RPC 子进程，沿用用户的模型、认证、skills 和扩展。
 
-> **0.5.2（GitHub 与 npm 均已公开）：**[模型旁新增新会话 backend 选择，YOLO 移至用量右侧](docs/releases/0.5.2.md)。全新会话首次发送前可切换 Pi／Cursor CLI，保留草稿和附件；已使用／历史会话锁定。临时同步／就绪异常恢复后可重试，取消切换会显示原因。GitHub 四平台原生门禁及匿名附件校验已通过；npm 0.5.2 已公开且为 latest，公开载荷及固定版本／latest 隔离 Pi 安装均已验收。[标准 Agent 工作区、状态文件和远程 v3 协议](docs/releases/0.4.0.md)保持不变。
+> **0.5.6（GitHub 与 npm 均已公开）：**[新增 Antigravity (agy) 后端](docs/releases/0.5.5.md)，通过 `agy acp` 支持按会话选模型、模式、历史、图片、斜杠命令、上下文用量、审批、YOLO、停止和恢复；删除 agy 会话不可恢复。[0.5.6](docs/releases/0.5.6.md) 修复从标题栏把新会话切换到 agy 失败的问题。同时包含 0.5.4 的纯 ACP Cursor 后端。GitHub 四平台原生门禁及匿名附件校验已通过；npm 0.5.6 已公开且为 latest，公开载荷及固定版本／latest 隔离 Pi 安装均已验收（[验收记录](docs/verification.md)）。
 
 > **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI，发送前明确确认无保护执行风险；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
 >

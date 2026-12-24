@@ -39,7 +39,10 @@ function config(state) {
 function opened(id, state) {
   const models = marker('no-models') ? {} : { models: { availableModels: MODELS, currentModelId: state.model } }
   setImmediate(() => {
-    update(id, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Compact the conversation' }, { name: 'plan', description: 'Plan first' }, { name: 'bad name!' }] }, false)
+    const commands = marker('no-compact')
+      ? [{ name: 'plan', description: 'Plan first' }, { name: 'bad name!' }]
+      : [{ name: 'compact', description: 'Compact the conversation' }, { name: 'plan', description: 'Plan first' }, { name: 'bad name!' }]
+    update(id, { sessionUpdate: 'available_commands_update', availableCommands: commands }, false)
     update(id, { sessionUpdate: 'usage_update', used: state.used, size: 1048576 }, false)
   })
   return { sessionId: id, ...models, configOptions: config(state) }
@@ -55,6 +58,20 @@ async function prompt(id, frame) {
   const store = load()
   if (store[id] && !store[id].title) { store[id].title = 'Fixture ' + words.slice(0, 20) + '\uFFFD...'; save(store); update(id, { sessionUpdate: 'session_info_update', title: store[id].title }, false) }
   if (marker('crash-on-prompt')) { text(id, 'about to crash'); setTimeout(() => process.exit(9), 50); return }
+  if (words === '/compact' || words.startsWith('/compact ')) {
+    if (words.includes('slow-compact')) {
+      for (let i = 0; i < 200; i++) {
+        if (cancels.has(id) && !marker('ignore-cancel')) { cancels.delete(id); send({ id: frame.id, result: { stopReason: 'cancelled' } }); return }
+        if (i === 0) text(id, 'compacting ')
+        await sleep(40)
+      }
+    }
+    state.used = Math.max(100, Math.floor(state.used / 2))
+    text(id, `compacted: ${words}`)
+    update(id, { sessionUpdate: 'usage_update', used: state.used, size: 1048576 }, false)
+    send({ id: frame.id, result: { stopReason: 'end_turn' } })
+    return
+  }
   if (words.includes('slow')) {
     for (let i = 0; i < 200; i++) {
       if (cancels.has(id) && !marker('ignore-cancel')) { cancels.delete(id); send({ id: frame.id, result: { stopReason: 'cancelled' } }); return }

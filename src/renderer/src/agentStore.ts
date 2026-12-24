@@ -2347,31 +2347,13 @@ export class AgentStore {
           new AgentOperationError(code === 'unsupported' ? 'unsupported' : 'unavailable')
         )
       }
+      const blocked = this.ensureExecutionSafety(tabKey, tab, target)
+      if (blocked) return blocked
       return this.runCompactFlight(tabKey, target, instructions, tab.ui.draftRevision)
     }
 
-    const safety = tab.snapshot?.capabilities.safety
-    if (safety?.preExecutionGate.level === 'unknown') {
-      this.patchTab(tabKey, t => ({
-        ...t,
-        ui: { ...t.ui, operationError: { kind: 'operation', code: 'unavailable' } },
-      }))
-      return Promise.reject(new AgentOperationError('unavailable'))
-    }
-    if (
-      safety?.preExecutionGate.level === 'unsupported' &&
-      tab.ui.unprotectedConsentGeneration !== target.generation
-    ) {
-      this.patchTab(tabKey, t => ({
-        ...t,
-        ui: {
-          ...t.ui,
-          needsUnprotectedConfirmation: true,
-          operationError: { kind: 'ui', code: 'unprotected-consent-required' },
-        },
-      }))
-      return Promise.reject(new AgentOperationError('unavailable'))
-    }
+    const blocked = this.ensureExecutionSafety(tabKey, tab, target)
+    if (blocked) return blocked
 
     const capturedRevision = tab.ui.draftRevision
     const capturedText = tab.ui.draft
@@ -2477,6 +2459,36 @@ export class AgentStore {
     return flight
   }
 
+  private ensureExecutionSafety(
+    tabKey: string,
+    tab: AgentTabState,
+    target: AgentSessionTarget
+  ): Promise<never> | null {
+    const safety = tab.snapshot?.capabilities.safety
+    if (safety?.preExecutionGate.level === 'unknown') {
+      this.patchTab(tabKey, t => ({
+        ...t,
+        ui: { ...t.ui, operationError: { kind: 'operation', code: 'unavailable' } },
+      }))
+      return Promise.reject(new AgentOperationError('unavailable'))
+    }
+    if (
+      safety?.preExecutionGate.level === 'unsupported' &&
+      tab.ui.unprotectedConsentGeneration !== target.generation
+    ) {
+      this.patchTab(tabKey, t => ({
+        ...t,
+        ui: {
+          ...t.ui,
+          needsUnprotectedConfirmation: true,
+          operationError: { kind: 'ui', code: 'unprotected-consent-required' },
+        },
+      }))
+      return Promise.reject(new AgentOperationError('unavailable'))
+    }
+    return null
+  }
+
   private runCompactFlight(
     tabKey: string,
     target: AgentSessionTarget,
@@ -2545,9 +2557,15 @@ export class AgentStore {
       }))
       return Promise.reject(new AgentOperationError(unsupported ? 'unsupported' : 'unavailable'))
     }
+    const target: AgentSessionTarget = {
+      sessionId: tab.binding.sessionId,
+      generation: tab.binding.generation,
+    }
+    const blocked = this.ensureExecutionSafety(tabKey, tab, target)
+    if (blocked) return blocked
     return this.runCompactFlight(
       tabKey,
-      { sessionId: tab.binding.sessionId, generation: tab.binding.generation },
+      target,
       validated,
       null
     )

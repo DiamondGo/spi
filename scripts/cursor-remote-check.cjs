@@ -37,6 +37,7 @@ module.exports = async function ({ host, controller, viewer, workspace, waitFor,
     assert.equal(granted.generation, target.generation)
     await H.agent(viewer, 'subscribe', target)
     await H.agent(viewer, 'snapshot', target)
+    await waitFor(async () => (await H.snapshot(controller, id))?.state.ready, 'Cursor connected before remote submit')
     await H.submit(controller, id, 'logout')
     await waitFor(async () => journal().length === before + 1 && (await H.snapshot(controller, id)).state.task?.status === 'settled', 'Cursor v3 task settled')
     const call = journal().at(-1)

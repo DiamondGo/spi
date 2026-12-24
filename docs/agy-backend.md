@@ -39,6 +39,7 @@ agy 打开会话前标签页显示“正在连接”。首次发送前需确认�
 | Mode option (Default / Accept edits / Auto / Plan) | `session/set_config_option` `mode` |
 | Slash-command completion | `available_commands_update` |
 | Context usage | `usage_update` |
+| Manual compaction (context button, custom instructions, `/compact`) | `available_commands_update` (`compact`) + `session/prompt` `/compact` |
 | Stop | `session/cancel`; pending approvals answer `cancelled` |
 | Sidebar history and reopening with full transcript | `session/list`, `session/load` replay |
 | Native titles | `session_info_update` |
@@ -53,7 +54,13 @@ agy 打开会话前标签页显示“正在连接”。首次发送前需确认�
 - **No rename.** Titles come from agy and cannot be changed. 标题由 agy 生成，不能改名。
 - **No steering / native follow-up.** Messages sent while a turn runs wait in
   sPi's own queue. 运行中发送的消息进入 sPi 队列，本轮结束后再发。
-- **Compaction is a command.** Use `/compact`; there is no compaction button.
+- **Compaction runs through agy's `/compact` command.** Both the title-bar
+  context button (left click or right-click for custom instructions) and typing
+  `/compact [instruction]` send `/compact` as an ACP turn once agy advertises
+  the `compact` command and unprotected execution has been confirmed; agy posts
+  a short confirmation reply and updates context usage. 压缩上下文通过 agy 的
+  `/compact` 命令执行，支持标题栏 Context 按钮、右键自定义指令和输入 `/compact`，
+  并受无保护执行确认保护。
 - **Model memory is sPi-owned.** agy resets a loaded conversation to its default
   model, so sPi stores each conversation's selected model in
   `<userData>/agy-sessions.json` (at most 500 entries) and re-applies it after

@@ -69,9 +69,9 @@ module.exports=async function(context){
   const configFile=path.join(profile,'spi-config.json'),config=JSON.parse(fs.readFileSync(configFile));config.piPath=wrapper;fs.writeFileSync(configFile,JSON.stringify(config))
   let launchOptions
   if(process.argv.includes('--cursor-backend')||process.argv.includes('--cursor-remote')){
-    const bin=path.join(artifacts,'cursor-bin');fs.mkdirSync(bin)
+    const bin=path.join(artifacts,'cursor-bin'),data=path.join(artifacts,'cursor-data');fs.mkdirSync(bin);fs.mkdirSync(data)
     const fixture=path.join(bin,'cursor-agent');fs.copyFileSync(path.join(__dirname,'fixtures/cursor-cli-fixture.cjs'),fixture);fs.chmodSync(fixture,0o755)
-    launchOptions={env:{PATH:bin+path.delimiter+process.env.PATH}}
+    launchOptions={env:{PATH:bin+path.delimiter+process.env.PATH,CURSOR_FIXTURE_DIR:data}}
   }
   if(process.argv.includes('--agy-backend')){
     const bin=path.join(artifacts,'agy-bin'),data=path.join(artifacts,'agy-data');fs.mkdirSync(bin);fs.mkdirSync(data)

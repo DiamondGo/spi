@@ -26,6 +26,11 @@ const messageErrorLabels: Record<AgentMessageErrorCode, string> = {
 }
 const notificationLabels: Readonly<Record<string, string>> = {
   'cursor-stop-unconfirmed': '已请求停止 Cursor CLI；尚未确认外部工具已经结束。',
+  'cursor-stop-forced': 'Cursor CLI 在 15 秒内没有响应停止请求，已强制结束进程；可以点击“恢复会话”重新加载此会话。',
+  'cursor-connect-timeout': 'Cursor CLI 没有在限定时间内完成连接。可以点击“恢复会话”重试。',
+  'cursor-auth-failed': 'Cursor CLI 未登录或认证已失效；请先在终端运行 cursor-agent login，然后点击“恢复会话”。',
+  'cursor-connect-failed': 'Cursor CLI 未能打开此会话（启动失败、未登录或会话已不存在）。可以点击“恢复会话”重试。',
+  'cursor-exited': 'Cursor CLI 进程已意外退出；可以点击“恢复会话”重新加载此会话。',
   'cursor-history-unavailable': 'Cursor CLI 无法读取续聊前的历史；只显示本次打开后产生的输出。',
   'cursor-launcher-unavailable': 'Cursor CLI 启动器已被替换或移除，无法重新定位；请确认 Cursor CLI 已安装后重试。',
   'cursor-turn-limit': 'Cursor CLI 单轮输出超过资源上限，已停止本轮；尚未确认外部工具已经结束。可以重试或继续下一轮。',

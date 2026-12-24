@@ -51,8 +51,16 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   await waitFor(async () => (await H.snapshot(app, id)).state.task?.outcome === 'completed', 'agy turn completed')
   assert.ok(fs.existsSync(path.join(workspace, 'agy-acp-marker')))
   await waitFor(() => app.eval(`document.querySelector('.titlebar .tb-name').textContent.includes('Fixture always tool')`), 'native title shown')
-  await waitFor(() => app.eval(`document.querySelector('.titlebar [data-control="context"]')?.textContent.includes('%')`), 'context usage shown')
+  await waitFor(() => app.eval(`document.querySelector('.titlebar [data-control="context"]')?.textContent.includes('%')&&!document.querySelector('.titlebar [data-control="context"]').disabled`), 'context usage and compaction button enabled')
   pass('approval card, streamed reply, native title and context usage render for agy')
+
+  await app.eval(`document.querySelector('.titlebar [data-control="context"]').click()`)
+  await waitFor(() => app.eval(`document.querySelector('.chat-messages').textContent.includes('compacted: /compact')`), 'agy compaction via titlebar button')
+  await send('/compact focus on tests')
+  await waitFor(() => app.eval(`document.querySelector('.chat-messages').textContent.includes('compacted: /compact focus on tests')`), 'agy compaction via slash command')
+  assert.ok(acp().some(x => x.method === 'session/prompt' && x.params.prompt[0]?.text === '/compact'))
+  assert.ok(acp().some(x => x.method === 'session/prompt' && x.params.prompt[0]?.text === '/compact focus on tests'))
+  pass('manual compaction works through both the context button and /compact command for agy')
 
   const reference = (await H.snapshot(app, id)).identity.reference
   await waitFor(async () => (await H.agent(app, 'historyList', { cwd: workspace })).some(row => row.reference.locator === reference.locator), 'agy conversation listed for its directory')

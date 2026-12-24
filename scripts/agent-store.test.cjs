@@ -1369,6 +1369,27 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       await store.submitDraft(tab.key)
       assert.equal(store.getState().tabs[tab.key].ui.draft, '')
       assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 1)
+
+      // 5. Unprotected execution backend requires explicit consent before /compact or triggerCompact
+      const unprotectedCaps = fixtureCapabilities()
+      unprotectedCaps.optional.compaction.level = 'supported'
+      unprotectedCaps.safety.preExecutionGate.level = 'unsupported'
+      session.replaceCapabilities(unprotectedCaps)
+      store.setDraft(tab.key, '/compact after consent')
+      await assert.rejects(store.submitDraft(tab.key))
+      assert.equal(store.getState().tabs[tab.key].ui.needsUnprotectedConfirmation, true)
+      assert.deepEqual(store.getState().tabs[tab.key].ui.operationError, { kind: 'ui', code: 'unprotected-consent-required' })
+      assert.equal(store.getState().tabs[tab.key].ui.draft, '/compact after consent')
+      await assert.rejects(store.triggerCompact(tab.key, 'via button'))
+      assert.equal(store.getState().tabs[tab.key].ui.needsUnprotectedConfirmation, true)
+      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 1)
+
+      assert.equal(await store.acknowledgeUnprotectedExecution(tab.key), true)
+      await store.triggerCompact(tab.key, 'via button')
+      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 2)
+      await store.submitDraft(tab.key)
+      assert.equal(store.getState().tabs[tab.key].ui.draft, '')
+      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 3)
       store.dispose()
     })
 

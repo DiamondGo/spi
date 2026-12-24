@@ -449,10 +449,12 @@ function AgentContextUsageControl({
   const snapshot = tab.snapshot!
   const usage = tab.ui.contextUsage ?? snapshot.state.contextUsage ?? null
   const compactionSupported = canRequestAgentCapability(snapshot.capabilities.optional.compaction)
+  const safetyUnknown = snapshot.capabilities.safety.preExecutionGate.level === 'unknown'
   const waitingInteraction = snapshot.interactions.length > 0
   const unavailable =
     !compactionSupported ||
     readOnly ||
+    safetyUnknown ||
     tab.healthMode !== 'active' ||
     !snapshot.state.ready ||
     snapshot.state.transport.status !== 'healthy' ||

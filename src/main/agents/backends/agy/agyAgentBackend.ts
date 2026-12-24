@@ -2,9 +2,11 @@ import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import type { AgentBackendBinding, AgentBackendCatalog, AgentBackendCommand, AgentBackendDefinition, AgentBackendManagement, AgentBackendOptionalOperations, AgentBackendSession, AgentBackendSessionContext, AgentBackendSubmission, AgentBackendSubmissionResult } from '../../agentBackend'
+import type { AgentCompaction } from '../../agentCompaction'
 import type { AgentManager, AgentManagedOperations } from '../../agentManager'
 import type { MessageQueue, AgentOutboxHandoff } from '../../messageQueue'
 import { validateMessageContent } from '../../messageQueue'
+import { compactionInstructions } from '../../../../shared/agent/compaction'
 import { AgentOperationError, type AgentBackendState, type AgentCancellationResult, type AgentCapabilities, type AgentCapability, type AgentExecutionFacts, type AgentModelDescriptor, type AgentOptionChoice, type AgentOptionValue, type AgentPersistentReference } from '../../../../shared/agent/types'
 import { validateAgentInteraction, validateAgentInteractionAnswer, type AgentInteraction, type AgentInteractionAnswer } from '../../../../shared/agent/interactions'
 import type { AgentBackendChange, AgentBackendSnapshot } from '../../../../shared/agent/events'
@@ -103,6 +105,7 @@ export class AgyAgentBackend implements AgentBackendDefinition {
   }
   readonly outbox: MessageQueue
   readonly interactions
+  readonly compactions: AgentCompaction
   private nativeOwners = new Map<string, string>()
   private generation = 0
   private closing = false
@@ -117,12 +120,13 @@ export class AgyAgentBackend implements AgentBackendDefinition {
     if (options.manager.hasBackend(this.agentBackendId)) throw new Error('Duplicate Agent backend ID')
     this.settings = new AgySessionSettings(options.settingsFile)
     this.outbox = options.manager.createOutbox(this.agentBackendId, {
-      state: async id => { const session = this.session(id); return { busy: session.busy, activeRun: session.busy } },
+      state: async id => { const session = this.session(id); return { busy: session.busy || this.compactions.has(id), activeRun: session.busy } },
       changed() {},
       deliver: async (id, item, handoff) => {
         const session = this.session(id)
         let committed = false
         try {
+          if (this.compactions.has(id)) return { status: 'not-sent', reason: 'admission' }
           this.admit(session, 'deliver')
           if (!handoff.canHandoff()) return { status: 'not-sent', reason: 'queue-state' }
           await session.start({ id: item.id, text: item.text, images: item.images }, {
@@ -166,6 +170,7 @@ export class AgyAgentBackend implements AgentBackendDefinition {
         } })
       }
     })
+    this.compactions = options.manager.createCompaction(this.agentBackendId)
     const session = (id: string) => this.session(id), queue = this.outbox
     const operations: AgentManagedOperations = {
       open: async () => unsupported(),
@@ -191,7 +196,7 @@ export class AgyAgentBackend implements AgentBackendDefinition {
       finishEditingMessage: (id, mid, rev) => { session(id).validateOwner(); queue.finishEditing(id, mid, rev) },
       cancelPendingMessage: (id, mid, rev) => { session(id).validateOwner(); queue.cancel(id, mid, rev) },
       resumePendingMessages: id => { this.admit(session(id), 'deliver'); queue.resume(id) },
-      renameSession: async () => unsupported(), deleteHistory: async () => unsupported(), suggestName: async () => unsupported(), compact: async () => unsupported(),
+      renameSession: async () => unsupported(), deleteHistory: async () => unsupported(), suggestName: async () => unsupported(), compact: (id, instructions) => session(id).compact(instructions),
       answerInteraction: (id, request, answer) => session(id).answer(request, answer as AgentInteractionAnswer),
       selectModel: async () => unsupported(), setOption: async () => unsupported(),
       setAutomationEnabled: (id, enabled) => session(id).setAutomation(enabled)
@@ -199,7 +204,7 @@ export class AgyAgentBackend implements AgentBackendDefinition {
     try { options.manager.registerBackend(this, operations, capabilities => canEnableYolo({
       agentBackendId: this.agentBackendId, sessionId: 'preview', protection: this.executionProtection, nativeConfirmationOnly: true, readCapabilities: () => capabilities
     }, AGY_APPROVAL)) }
-    catch (error) { options.manager.discardInteractions(this.agentBackendId, this.interactions); options.manager.discardOutbox(this.agentBackendId, this.outbox); throw error }
+    catch (error) { options.manager.discardCompaction(this.agentBackendId, this.compactions); options.manager.discardInteractions(this.agentBackendId, this.interactions); options.manager.discardOutbox(this.agentBackendId, this.outbox); throw error }
   }
   get connectTimeout(): number { return this.options.connectTimeoutMs ?? 90000 }
   session(id: string): AgySession { const session = this.sessions.get(id); if (!session) throw new AgentOperationError('unavailable'); return session }
@@ -295,7 +300,7 @@ export class AgyAgentBackend implements AgentBackendDefinition {
   release(session: AgySession): void {
     const id = session.identity.sessionId
     if (this.sessions.get(id) !== session) return
-    this.sessions.delete(id); this.outbox.close(id); this.interactions.forget(id); this.options.manager.observeAutomation(this.agentBackendId, id)
+    this.sessions.delete(id); this.compactions.forget(id); this.outbox.close(id); this.interactions.forget(id); this.options.manager.observeAutomation(this.agentBackendId, id)
     for (const [native, owner] of this.nativeOwners) if (owner === id) this.nativeOwners.delete(native)
   }
   async createSession(context: AgentBackendSessionContext): Promise<AgySession> {
@@ -339,9 +344,10 @@ export class AgySession implements AgentBackendSession {
   private caps = agyCapabilities()
   private sequence = 0
   private projection: AgyProjection
-  private state: AgentBackendState = { ready: false, execution: 'idle', compaction: { status: 'unknown' }, transport: { status: 'connecting' }, options: [] }
+  private state: AgentBackendState = { ready: false, execution: 'idle', compaction: { status: 'idle' }, transport: { status: 'connecting' }, options: [] }
   private connection?: AcpConnection
-  private turn?: { taskId: string; connection: AcpConnection }
+  private turn?: { taskId: string; connection: AcpConnection; compact?: boolean; done: Promise<'completed' | 'cancelled' | 'failed'>; resolveDone: (outcome: 'completed' | 'cancelled' | 'failed') => void }
+  private compacting = false
   private stopping = false
   private frozen = false
   private disposed = false
@@ -368,7 +374,8 @@ export class AgySession implements AgentBackendSession {
         if (!command || typeof args !== 'string' || args.includes('\0')) return Promise.reject(new AgentOperationError('invalid-request'))
         return this.start({ id, text: '/' + command.name + (args.trim() ? ' ' + args.trim() : ''), images: [] })
       } },
-      contextUsage: { get: async () => { this.validateOwner(); return this.state.contextUsage ?? null } }
+      contextUsage: { get: async () => { this.validateOwner(); return this.state.contextUsage ?? null } },
+      compaction: { compact: instructions => this.compact(instructions) }
     }
   }
   get capabilities(): AgentCapabilities { return structuredClone(this.caps) }
@@ -413,7 +420,7 @@ export class AgySession implements AgentBackendSession {
   }
   operationFacts() {
     const facts = this.facts()
-    return { exists: !this.disposed, current: this.backend.isCurrent(this), closing: this.frozen, deleting: false, recovering: false, compacting: false, exited: facts.exited, shuttingDown: this.backend.options.manager.isShuttingDown, ready: facts.ready, stopping: this.stopping, running: this.busy, naming: false, health: facts.health, liveUi: facts.liveUi }
+    return { exists: !this.disposed, current: this.backend.isCurrent(this), closing: this.frozen, deleting: false, recovering: false, compacting: this.compacting || this.backend.compactions.has(this.identity.sessionId), exited: facts.exited, shuttingDown: this.backend.options.manager.isShuttingDown, ready: facts.ready, stopping: this.stopping, running: this.busy, naming: false, health: facts.health, liveUi: facts.liveUi }
   }
   async getSnapshot(): Promise<AgentBackendSnapshot> {
     this.validateOwner()
@@ -486,7 +493,7 @@ export class AgySession implements AgentBackendSession {
       this.modeChoices = (mode.options as unknown[]).map(record).filter(item => bounded(item.value, 128) && bounded(item.name, 256)).slice(0, 32).map(item => ({ id: item.value as string, label: item.name as string }))
       if (bounded(mode.name, 128)) this.modeLabel = mode.name === 'Mode' ? '模式' : mode.name
       const current = typeof mode.currentValue === 'string' && this.modeChoices.some(choice => choice.id === mode.currentValue) ? mode.currentValue : undefined
-      this.state.options = this.modeChoices.length ? [{ id: 'mode', label: this.modeLabel, kind: 'choice', editable: true, choices: this.modeChoices, ...(current ? { value: current } : {}) }] : []
+      this.state.options = this.modeChoices.length ? [{ id: 'mode', label: this.modeLabel, kind: 'choice', editable: !this.compacting, choices: this.modeChoices, ...(current ? { value: current } : {}) }] : []
       this.capability('options', this.modeChoices.length ? 'supported' : 'unsupported')
     }
     // A native model change (e.g. a slash command) is reported as family + thinking level.
@@ -541,6 +548,7 @@ export class AgySession implements AgentBackendSession {
           this.commands.set(`agy-command:${item.name}`, { name: item.name, ...(bounded(item.description, 2048) ? { description: item.description } : {}) })
         }
         this.capability('commands', 'supported')
+        this.capability('compaction', this.commands.has('agy-command:compact') ? 'supported' : 'unsupported')
       } else if (kind === 'usage_update') {
         const used = update.used, size = update.size
         if (typeof used !== 'number' || typeof size !== 'number' || !Number.isFinite(used) || !Number.isFinite(size) || used < 0 || size <= 0) return
@@ -588,7 +596,56 @@ export class AgySession implements AgentBackendSession {
     this.pauseQueue()
   }
   submit(message: AgentBackendSubmission): Promise<AgentBackendSubmissionResult> { return this.start(message) }
+  private setOptionsEditable(editable: boolean): void {
+    if (!this.state.options.length) return
+    this.state.options = this.state.options.map(option => option.kind === 'unknown' || option.editable === editable ? option : { ...option, editable })
+  }
+  compact(value?: unknown): Promise<void> {
+    let validated: string | undefined
+    try { validated = compactionInstructions(value) } catch { return Promise.reject(new AgentOperationError('invalid-request')) }
+    const id = this.identity.sessionId
+    const current = () => !this.disposed && !this.frozen && this.backend.isCurrent(this) && this.state.transport.status !== 'exited' && !this.backend.options.manager.isShuttingDown
+    let liveUi = false
+    return this.backend.compactions.run(id, validated, {
+      current,
+      assertExecution: () => {
+        liveUi = this.backend.options.hasUi(id)
+        const source = this.backend.executionContext(id)
+        const read = () => ({ ...this.facts(), liveUi })
+        const decision = this.backend.options.manager.canAcceptExecution(read, source.context, 'deliver')
+        if (!decision.allowed) throw new AgentOperationError(['unknown-safety', 'unsupported'].includes(decision.reason) ? 'unsupported' : 'unavailable')
+      },
+      facts: () => ({
+        ...this.operationFacts(),
+        liveUi,
+        compacting: this.compacting,
+        hasPendingInteractions: this.backend.interactions.pendingRequests(id).length > 0,
+        hasPendingMessages: this.backend.outbox.hasPending(id)
+      }),
+      block: () => this.backend.outbox.block(id),
+      state: async () => {
+        this.validateOwner()
+        if (!this.commands.has('agy-command:compact')) throw new AgentOperationError('unsupported')
+        this.liveConnection()
+        return { busy: this.busy, hasModel: true }
+      },
+      inspect: state => state,
+      compact: async instructions => {
+        const text = instructions ? '/compact ' + instructions : '/compact'
+        const outcome = await this.launchTurn({ id: 'compact', text, images: [] }, { compact: true }).done
+        if (outcome !== 'completed') throw new AgentOperationError('unavailable')
+      },
+      history: async () => undefined,
+      publish: () => {},
+      wake: () => this.backend.outbox.wake(id),
+      failure: reason => new AgentOperationError(reason === 'conflict' ? 'conflict' : 'unavailable')
+    })
+  }
   async start(message: AgentBackendSubmission, handoff?: AgentOutboxHandoff): Promise<AgentBackendSubmissionResult> {
+    return this.launchTurn(message, { handoff }).result
+  }
+  private launchTurn(message: AgentBackendSubmission, options?: { handoff?: AgentOutboxHandoff; compact?: boolean }): { result: AgentBackendSubmissionResult; done: Promise<'completed' | 'cancelled' | 'failed'> } {
+    const handoff = options?.handoff, compact = options?.compact === true
     this.validateOwner(); this.validateContent(message.text, message.images)
     const connection = this.liveConnection(), sessionId = this.nativeId!
     this.backend.admit(this, 'deliver')
@@ -597,8 +654,15 @@ export class AgySession implements AgentBackendSession {
     // No await between the final admission/queue commit and the native write.
     const prompt = [...message.images.map(image => ({ type: 'image', mimeType: image.mimeType, data: image.data })), ...(message.text ? [{ type: 'text', text: message.text }] : [])]
     const request = connection.request('session/prompt', { sessionId, prompt })
-    const turn = { taskId, connection }
+    let resolveDone!: (outcome: 'completed' | 'cancelled' | 'failed') => void
+    const done = new Promise<'completed' | 'cancelled' | 'failed'>(resolve => { resolveDone = resolve })
+    const turn = { taskId, connection, ...(compact ? { compact: true } : {}), done, resolveDone }
     this.turn = turn; this.stopping = false
+    if (compact) {
+      this.compacting = true
+      this.state.compaction = { status: 'compacting', trigger: 'manual' }
+      this.setOptionsEditable(false)
+    }
     this.state.execution = 'running'; this.state.task = { id: taskId, status: 'active' }
     this.projection.begin(message.text, message.images); this.publishState()
     this.monitor = setInterval(() => {
@@ -607,7 +671,7 @@ export class AgySession implements AgentBackendSession {
     }, 250)
     this.monitor.unref()
     void request.then(result => this.settle(turn, result), error => this.settle(turn, undefined, error))
-    return { disposition: 'started', taskId }
+    return { result: { disposition: 'started', taskId }, done }
   }
   private settle(turn: NonNullable<AgySession['turn']>, result?: Json, error?: unknown): void {
     if (this.turn !== turn) return
@@ -622,11 +686,17 @@ export class AgySession implements AgentBackendSession {
     const ending: AgentMessageEnding = reason === 'max_tokens' || reason === 'max_turn_requests' ? { reason: 'length' } : { reason: 'stop' }
     const code = error instanceof AcpRemoteError ? agyError(error.remoteMessage) : reason === 'refusal' ? 'provider-error' : 'unknown'
     this.projection.finish(outcome, ending, code)
+    if (turn.compact) {
+      this.compacting = false
+      this.state.compaction = { status: 'idle' }
+      this.setOptionsEditable(true)
+    }
     this.stopping = false; this.state.execution = 'idle'; this.state.task = { id: turn.taskId, status: 'settled', outcome }
     this.publishState()
     if (!success) this.pauseQueue()
-    if (!this.disposed && !this.frozen) this.backend.outbox.activity(this.identity.sessionId, false)
+    if (!turn.compact && !this.disposed && !this.frozen) this.backend.outbox.activity(this.identity.sessionId, false)
     this.backend.invalidateHistory()
+    turn.resolveDone(outcome)
   }
   async cancel(): Promise<AgentCancellationResult> {
     this.validateOwner()
@@ -657,8 +727,14 @@ export class AgySession implements AgentBackendSession {
     if (this.disposing) return this.disposing
     this.frozen = true; this.pauseQueue(); clearInterval(this.monitor); this.monitor = undefined; clearTimeout(this.stopTimer)
     this.backend.interactions.cancel(this.identity.sessionId)
-    const active = this.connection
-    this.disposing = Promise.allSettled([active?.close() ?? Promise.resolve()]).then(() => { this.disposed = true; this.backend.release(this) })
+    const active = this.connection, activeTurn = this.turn
+    this.disposing = Promise.allSettled([active?.close() ?? Promise.resolve()]).then(() => {
+      if (this.turn === activeTurn && activeTurn) {
+        this.turn = undefined; this.compacting = false
+        activeTurn.resolveDone('cancelled')
+      }
+      this.disposed = true; this.backend.release(this)
+    })
     return this.disposing
   }
 }

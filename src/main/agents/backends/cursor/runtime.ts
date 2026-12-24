@@ -54,6 +54,3 @@ export async function findCursorLauncher(locations?: readonly string[], signal?:
   }
   throw new AgentOperationError('unavailable')
 }
-/** `limited`: a per-turn resource guard stopped the run (retryable). `malformed`: corrupt/foreign traffic (fail closed). */
-export interface CursorExit { code: number | null; stopped: boolean; malformed: boolean; limited: boolean; stderr: string }
-export interface CursorProcess { started: Promise<void>; closed: Promise<CursorExit>; stop(): void }

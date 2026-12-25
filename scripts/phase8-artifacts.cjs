@@ -13,7 +13,9 @@ const walk = directory => fs.readdirSync(directory, { recursive: true, withFileT
   .map(entry => path.relative(directory, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')).sort()
 const external = {
   'main/permissionExtension.js': 'spi-permission-extension.mjs',
-  'main/piContextProtocol.js': 'spi-pi-context-protocol.mjs'
+  'main/piContextProtocol.js': 'spi-pi-context-protocol.mjs',
+  'main/claudeAgentAcp.mjs': 'spi-claude-agent-acp.mjs',
+  'main/claudeAgentAcp-NOTICES.txt': 'spi-claude-agent-acp-NOTICES.txt'
 }
 const testOnly = /fixtureAgentBackend|remoteSmokePiBackend|SPI_FIXTURE_(?:HOST|BACKEND)|(?:^|[\\/])(?:scripts[\\/]fixtures|tests?)[\\/]/i
 function assertProduction(value, filename) {

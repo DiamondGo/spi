@@ -27,7 +27,12 @@ async function bundleClaudeAcp(outDir, root = path.resolve(__dirname, '..')) {
   const manifest = require.resolve(ADAPTER + '/package.json', { paths: [root] }), adapter = JSON.parse(fs.readFileSync(manifest, 'utf8'))
   const entry = path.join(path.dirname(manifest), adapter.bin['claude-agent-acp'])
   const outfile = path.join(outDir, 'claudeAgentAcp.mjs')
-  const result = await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile, absWorkingDir: root, banner: { js: BANNER }, metafile: true, logLevel: 'error', legalComments: 'none' })
+  // The adapter reads only these fields from its own manifest; inlining all of it would ship its publish metadata.
+  const manifestFields = { name: 'claude-acp-manifest', setup(build) {
+    build.onLoad({ filter: /[\\/]package\.json$/ }, args => path.resolve(args.path) !== path.resolve(manifest) ? undefined
+      : { loader: 'json', contents: JSON.stringify({ name: adapter.name, version: adapter.version, minimumClaudeCodeVersion: adapter.minimumClaudeCodeVersion }) })
+  } }
+  const result = await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile, absWorkingDir: root, banner: { js: BANNER }, metafile: true, logLevel: 'error', legalComments: 'none', plugins: [manifestFields] })
   const inputs = Object.keys(result.metafile.inputs)
   if (inputs.some(input => /claude-agent-sdk-(?:linux|darwin|win32)/.test(input))) throw Error('A platform-specific Claude Code binary was bundled')
   fs.writeFileSync(path.join(outDir, 'claudeAgentAcp-NOTICES.txt'), notices(root, inputs))

@@ -75,7 +75,7 @@ try{
   })
   check('packaging copies and validates both standalone Pi resources on each platform layout',()=>{
     const yaml=fs.readFileSync(path.join(__dirname,'../electron-builder.yml'),'utf8');assert.match(yaml,/from: out\/main\/piContextProtocol\.js\s+to: spi-pi-context-protocol\.mjs/)
-    for(const mac of [false,true]){const dir=path.join(tmp,mac?'mac-resources':'resources'),entry=path.join(tmp,mac?'MacOS/sPi':'spi');write(tmp,path.relative(tmp,entry));write(dir,'spi-permission-extension.mjs');assert.throws(()=>assertRuntimeResources(dir,entry),/spi-pi-context-protocol/);write(dir,'spi-pi-context-protocol.mjs');assert.doesNotThrow(()=>assertRuntimeResources(dir,entry))}
+    for(const mac of [false,true]){const dir=path.join(tmp,mac?'mac-resources':'resources'),entry=path.join(tmp,mac?'MacOS/sPi':'spi');write(tmp,path.relative(tmp,entry));write(dir,'spi-permission-extension.mjs');assert.throws(()=>assertRuntimeResources(dir,entry),/spi-pi-context-protocol/);write(dir,'spi-pi-context-protocol.mjs');assert.throws(()=>assertRuntimeResources(dir,entry),/spi-claude-agent-acp\.mjs/);write(dir,'spi-claude-agent-acp.mjs');assert.throws(()=>assertRuntimeResources(dir,entry),/spi-claude-agent-acp-NOTICES/);write(dir,'spi-claude-agent-acp-NOTICES.txt');assert.doesNotThrow(()=>assertRuntimeResources(dir,entry))}
   })
   console.log('RESULT PASS',count,'native build checks')
 }finally{fs.rmSync(tmp,{recursive:true,force:true})}

@@ -78,6 +78,12 @@ module.exports=async function(context){
     const fixture=path.join(bin,'agy');fs.copyFileSync(path.join(__dirname,'fixtures/agy-cli-fixture.cjs'),fixture);fs.chmodSync(fixture,0o755)
     launchOptions={env:{PATH:bin+path.delimiter+process.env.PATH,AGY_FIXTURE_DIR:data}}
   }
+  if(process.argv.includes('--claude-backend')){
+    const bin=path.join(artifacts,'claude-bin'),data=path.join(artifacts,'claude-data'),adapter=path.join(artifacts,'claude-acp-fixture.cjs');fs.mkdirSync(bin);fs.mkdirSync(data)
+    const fixture=path.join(bin,'claude');fs.copyFileSync(path.join(__dirname,'fixtures/claude-cli-fixture.cjs'),fixture);fs.chmodSync(fixture,0o755)
+    fs.copyFileSync(path.join(__dirname,'fixtures/claude-acp-fixture.cjs'),adapter)
+    launchOptions={env:{PATH:bin+path.delimiter+process.env.PATH,CLAUDE_FIXTURE_DIR:data,SPI_TEST_CLAUDE_ADAPTER:adapter}}
+  }
   // Real GUI history actions use a linked flat custom root: raw Pi paths differ from catalog/pin identities.
   if(process.argv.includes('--session-actions')){
     const target=path.join(artifacts,'dotfiles/history-real'),alias=path.join(artifacts,'custom-history-中文')
@@ -108,7 +114,7 @@ module.exports=async function(context){
   try{
     app=await launch(launchOptions)
     const suite=process.argv.includes('--app-updates')?'app-updates-smoke.cjs':process.argv.includes('--context-usage')?'context-usage-smoke.cjs':process.argv.includes('--question-navigation')?'user-message-navigation-smoke.cjs':process.argv.includes('--remote')?'remote-smoke.cjs':process.argv.includes('--session-actions')?'session-actions-smoke.cjs':process.argv.includes('--session-recovery')?'session-recovery-smoke.cjs':process.argv.includes('--session-health')?'session-health-smoke.cjs':process.argv.includes('--runtime-env')?'runtime-env-smoke.cjs':process.argv.includes('--terminal')?'terminal-smoke.cjs':process.argv.includes('--settings')?'settings-smoke.cjs':process.argv.includes('--extension-ui')?'extension-ui-smoke.cjs':process.argv.includes('--workspace-ui')?'workspace-ui-smoke.cjs':'yolo-smoke.cjs'
-    await require('./'+(process.argv.includes('--cursor-backend')?'cursor-backend-smoke.cjs':process.argv.includes('--agy-backend')?'agy-backend-smoke.cjs':performanceFixture?'render-performance-smoke.cjs':process.argv.includes('--ansi-parser')?'ansi-parser-smoke.cjs':suite))({...context,app,hashes,before,launchOptions,namingRequests,performanceMetrics})
+    await require('./'+(process.argv.includes('--cursor-backend')?'cursor-backend-smoke.cjs':process.argv.includes('--agy-backend')?'agy-backend-smoke.cjs':process.argv.includes('--claude-backend')?'claude-backend-smoke.cjs':performanceFixture?'render-performance-smoke.cjs':process.argv.includes('--ansi-parser')?'ansi-parser-smoke.cjs':suite))({...context,app,hashes,before,launchOptions,namingRequests,performanceMetrics})
     assert.deepEqual(hashes(),before);assert.deepEqual(errors,[])
   }catch(error){if(app&&!app.exited){try{fs.writeFileSync(path.join(artifacts,'gui-failure.json'),JSON.stringify(await app.eval('(async()=>{const list=await window.spi.agent.list();return{agentSnapshots:list.ok?await Promise.all(list.value.map(b=>window.spi.agent.snapshot({sessionId:b.sessionId,generation:b.generation}))):list,controls:[...document.querySelectorAll("[data-control]")].map(e=>({control:e.dataset.control,disabled:e.disabled})),events:window.__smokeEvents,body:document.body.innerText}})()')))}catch{}}throw error}
   finally{await stop(app);server.closeAllConnections();await new Promise(r=>server.close(r))}

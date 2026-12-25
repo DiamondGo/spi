@@ -10,6 +10,7 @@ import { createPiSessionHistory } from './agents/backends/pi/sessionHistory'
 import { PiAgentBackend } from './agents/backends/pi/piAgentBackend'
 import { CursorAgentBackend } from './agents/backends/cursor/cursorAgentBackend'
 import { AgyAgentBackend } from './agents/backends/agy/agyAgentBackend'
+import { ClaudeAgentBackend } from './agents/backends/claude/claudeAgentBackend'
 import { AgentManager } from './agents/agentManager'
 import { YoloPolicy } from './pi/yolo'
 import { SettingsStore, themeChrome } from './settings'
@@ -38,7 +39,7 @@ export function createApplicationServices(paths: Readonly<ApplicationCorePaths>)
   const legacy = createLegacyGuiConfig(paths.userData)
   return {
     loadManualPiPath: legacy.loadManualPiPath, saveManualPiPath: legacy.saveManualPiPath, ...createPiLauncher(legacy), createPiSessionHistory,
-    join, resolve, realpathSync, mkdirSync, readdir, randomUUID, PiAgentBackend, CursorAgentBackend, AgyAgentBackend, AgentManager, YoloPolicy, SettingsStore, themeChrome, QuitController,
+    join, resolve, realpathSync, mkdirSync, readdir, randomUUID, PiAgentBackend, CursorAgentBackend, AgyAgentBackend, ClaudeAgentBackend, AgentManager, YoloPolicy, SettingsStore, themeChrome, QuitController,
     AppUpdates, installerRunner, trackManagedRuntime, updateRoot, translate, TerminalManager, launchDirectory,
     loadWindowState, trackWindowState, ApiRegistry, DevTunnelsBackend, LoopbackBackend, electronSecretStorage,
     loadOrCreateIdentity, RemoteHostService, RemoteClientService, registerAgentWorkspace, createAgentHostProtocol, createAgentRemoteClient,

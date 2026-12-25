@@ -9,6 +9,8 @@
 > **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI，发送前明确确认无保护执行风险；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
 >
 > **agy（Antigravity CLI）后端：**[agy 后端](docs/agy-backend.md)通过 `agy acp` 使用你自己安装并登录的 agy，支持历史、按会话选模型、模式、图片、斜杠命令、上下文用量、停止和恢复。与 Cursor 一样需要明确确认无保护执行，sPi 无法拦截 agy 自身设置已允许的操作。删除 agy 会话不可恢复。
+>
+> **Claude Code 后端：**[Claude Code 后端](docs/claude-backend.md)把开源 ACP 适配器打包进应用（无需 npm，应用内升级即可获得），驱动你自己安装并登录的 `claude`（≥ 2.1.327）。支持历史、改名、按会话选模型、思考级别、快速模式和权限模式、插话（Steer）、提问卡片、图片、斜杠命令、上下文用量、压缩、停止和恢复。与 Cursor、agy 一样需要明确确认无保护执行。删除 Claude Code 会话不可恢复。
 
 ## 功能
 

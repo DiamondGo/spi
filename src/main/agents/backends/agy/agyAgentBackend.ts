@@ -278,7 +278,7 @@ export class AgyAgentBackend implements AgentBackendDefinition {
     })().finally(() => { this.historyFlight = undefined })
     return this.historyFlight
   }
-  invalidateHistory(): void { if (this.historyCache) this.historyCache = { ...this.historyCache, at: 0 } }
+  invalidateHistory(): void { if (this.historyCache) this.historyCache = { ...this.historyCache, at: -Infinity } }
   resolveOpenReference(reference: AgentPersistentReference, cwd: string): Promise<AgentPersistentReference> {
     if (reference?.agentBackendId !== this.agentBackendId || !this.profiles.some(profile => profile.id === reference.profileId) || !agyConversationId(reference.locator) || !isAbsolute(cwd)) return Promise.reject(new AgentOperationError('invalid-request'))
     const locator = reference.locator.toLowerCase(), owner = this.nativeOwners.get(locator)

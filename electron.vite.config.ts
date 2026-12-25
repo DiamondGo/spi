@@ -24,12 +24,21 @@ function applicationCoreManifest(): Plugin {
   } }
 }
 
+function claudeAgentAcp(): Plugin {
+  let outDir = resolve(__dirname, 'out/main')
+  return {
+    name: 'spi-claude-agent-acp', apply: 'build',
+    configResolved(config) { outDir = resolve(config.root, config.build.outDir) },
+    closeBundle() { execFileSync(process.execPath, [resolve(__dirname, 'scripts/claude-acp-bundle.cjs'), outDir], { stdio: 'inherit' }) }
+  }
+}
+
 // Also covers direct Vite builds used by smoke tests and native release runners.
 execFileSync(process.execPath, [resolve(__dirname, 'scripts/icons.cjs')], { stdio: 'inherit' })
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), applicationCoreManifest()],
+    plugins: [externalizeDepsPlugin(), applicationCoreManifest(), claudeAgentAcp()],
     build: {
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/main/index.ts'), permissionExtension: resolve(__dirname, 'src/main/pi/permissionExtension.ts'), piContextProtocol: resolve(__dirname, 'src/main/pi/piContextProtocol.ts'), piAgentBackend: resolve(__dirname, 'src/main/agents/backends/pi/piAgentBackend.ts'), applicationCore: resolve(__dirname, 'src/main/applicationCore.ts') }

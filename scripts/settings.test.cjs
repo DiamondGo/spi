@@ -84,6 +84,7 @@ async function testMainClose(language, confirmOnExit, answer, ownsInstance = tru
       services.findPi=async()=>'/test/pi'
       services.CursorAgentBackend=class {} // Passive registration is unrelated to the close/settings fixture.
       services.AgyAgentBackend=class {}
+      services.ClaudeAgentBackend=class {}
       return services
     } }
     if (name === './settings') return { SettingsStore, themeChrome }

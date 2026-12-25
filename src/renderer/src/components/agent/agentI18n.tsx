@@ -40,6 +40,12 @@ const notificationLabels: Readonly<Record<string, string>> = {
   'agy-models-unavailable': 'agy 没有返回可用模型列表，暂时无法切换模型；可以点击“恢复会话”重试。',
   'agy-model-restore-failed': '无法恢复此会话上次选择的模型，本次使用 agy 的默认模型。',
   'agy-stop-forced': 'agy 在 15 秒内没有响应停止请求，已强制结束 agy 进程；可以点击“恢复会话”重新加载此会话。',
+  'claude-connect-timeout': 'Claude Code 没有在限定时间内完成连接。可以点击“恢复会话”重试。',
+  'claude-connect-failed': 'Claude Code 未能打开此会话（启动失败、未登录或会话已不存在）。可以点击“恢复会话”重试。',
+  'claude-auth-required': 'Claude Code 尚未登录。请在终端运行 claude 完成登录，然后点击“恢复会话”重试。',
+  'claude-exited': 'Claude Code 进程已意外退出；可以点击“恢复会话”重新加载此会话。',
+  'claude-models-unavailable': 'Claude Code 没有返回可用模型列表，暂时无法切换模型；可以点击“恢复会话”重试。',
+  'claude-stop-forced': 'Claude Code 在 15 秒内没有响应停止请求，已强制结束其进程；可以点击“恢复会话”重新加载此会话。',
 }
 const syncReasonLabels: Record<AgentSyncReason, string> = {
   initializing: '同步原因：正在初始化', gap: '同步原因：事件序号缺口',

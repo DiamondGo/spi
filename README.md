@@ -9,6 +9,8 @@
 > **Cursor safety boundary:** The [Cursor CLI backend](docs/cursor-backend.md) requires your own installed/authenticated CLI and explicit unprotected-execution consent. It has no sPi per-tool approval channel, does not enable YOLO or bypass Cursor permissions, and Stop cannot confirm that external tools have ended. Paired remote controllers can confirm execution on the host. Synthetic CLI/GUI tests do not establish real Cursor-provider acceptance.
 >
 > **agy (Antigravity CLI) backend:** The [agy backend](docs/agy-backend.md) uses your own installed/signed-in `agy` through `agy acp`, with history, per-session models, mode, images, slash commands, context usage, Stop and recovery. Like Cursor it needs explicit unprotected-execution consent and sPi cannot gate what agy's own settings allow. Deleting an agy session is permanent.
+>
+> **Claude Code backend:** The [Claude Code backend](docs/claude-backend.md) bundles the open-source ACP adapter in the app (no npm step; in-app upgrades deliver it) and drives your own installed/signed-in `claude` ≥ 2.1.327. It supports history, rename, per-session model, thinking level, fast mode and permission mode, steering, question cards, images, slash commands, context usage, compaction, Stop and recovery. Like Cursor and agy it needs explicit unprotected-execution consent. Deleting a Claude Code session is permanent.
 
 ## Features
 

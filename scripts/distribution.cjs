@@ -134,7 +134,7 @@ async function sanitizeRuntime(resources){
 function copyRuntime(from,to){fs.cpSync(from,to,{recursive:true,dereference:false,verbatimSymlinks:true})}
 function assertRuntimeResources(resources,entry){
   if(!fs.existsSync(entry))throw Error('Incomplete runtime: executable missing')
-  for(const name of ['spi-permission-extension.mjs','spi-pi-context-protocol.mjs']){
+  for(const name of ['spi-permission-extension.mjs','spi-pi-context-protocol.mjs','spi-claude-agent-acp.mjs','spi-claude-agent-acp-NOTICES.txt']){
     const file=path.join(resources,name)
     if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())throw Error('Incomplete runtime: '+name+' missing')
   }

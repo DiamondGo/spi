@@ -37,6 +37,7 @@ else {
       traceLifecycle: process.env.SPI_TEST_LIFECYCLE === '1',
       remoteTestMode: !app.isPackaged && ['loopback', 'devtunnels'].includes(process.env.SPI_TEST_REMOTE ?? '') ? process.env.SPI_TEST_REMOTE as 'loopback' | 'devtunnels' : null,
       updateHelper: !app.isPackaged ? process.env.SPI_TEST_UPDATE_HELPER : undefined,
+      claudeAdapter: !app.isPackaged ? process.env.SPI_TEST_CLAUDE_ADAPTER : undefined,
       devServerUrl: process.env.ELECTRON_VITE_DEV_SERVER_URL
     }
     const { createApplicationServices } = await import('./applicationServices')

@@ -183,7 +183,9 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL claude 
       assert.equal(s.tools[0].name, 'Write'); assert.equal(s.tools[0].status, 'succeeded')
       assert.equal(s.state.selectedModelKey, 'sonnet'); assert.equal(option(s, 'mode').value, 'plan')
       assert.equal(acp(again).filter(x => x.method === 'session/set_config_option').length, 5, 'reopening sends no extra model writes')
-      assert.deepEqual(s.state.contextUsage, { tokens: 4242, contextWindow: 200000, percent: 4242 / 200000 * 100 })
+      // Usage arrives as an update after the load reply, so it may land just after the session reads ready.
+      await until(() => again.manager.currentSessionSnapshot(again.id).state.contextUsage?.tokens === 4242, 'replayed context usage')
+      assert.deepEqual(again.manager.currentSessionSnapshot(again.id).state.contextUsage, { tokens: 4242, contextWindow: 200000, percent: 4242 / 200000 * 100 })
       assert.equal(again.events.filter(e => e.change.type === 'diagnostic').length, 0)
     })
     await check('a native mode outside sPi choices is shown as unset rather than selectable', async () => {

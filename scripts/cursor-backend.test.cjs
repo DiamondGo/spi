@@ -270,7 +270,9 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
 
       const bad = await setup(); await ready(bad); consent(bad)
       await send(bad, 'FIXTURE_BAD_JSON'); const failed = await settle(bad)
-      assert.equal(failed.state.task.outcome, 'failed'); assert.equal(failed.state.transport.status, 'exited')
+      assert.equal(failed.state.task.outcome, 'failed')
+      // Malformed traffic fails the turn at once; the transport reads exited once the process has gone.
+      await until(() => bad.manager.currentSessionSnapshot(bad.id).state.transport.status === 'exited', 'malformed transport exited')
       assert.ok(!JSON.stringify([failed, bad.events]).includes('PRIVATE_'))
     })
     await check('provider error and future updates classify cleanly without echoing private native bodies', async () => {

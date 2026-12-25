@@ -1,5 +1,11 @@
 # Distribution verification / 分发验收
 
+## 0.5.10: GitHub public; npm pending
+
+- [GitHub v0.5.10](https://github.com/DiamondGo/spi/releases/tag/v0.5.10) is public/stable and latest, published 2026-12-25 20:34:22 UTC, from source **`fa6dfe8c`**. It renders assistant output as Markdown (streaming-incremental `marked`) and moves the default backend/profile pickers from the sidebar into Settings.
+- [Native release 51842075464](https://github.com/DiamondGo/spi/actions/runs/51842075464) passed all four native targets and publication after one bounded rerun of the failed jobs: the first two tag runs failed only on backend smokes that still used the removed sidebar picker (fixed in `446f437` and `fa6dfe8`); the final run needed one rerun of linux-arm64 for the recurring `remote terminal SPI_AFTER_DROP` timeout. [Checks 51842072226](https://github.com/DiamondGo/spi/actions/runs/51842072226) passed on the final source. All **11 public assets** were uploaded.
+- **npm pending.** The prepared `dist/npm-package` (version 0.5.10, seven files) failed to publish with the local `~/.npmrc` token (`whoami` 401, `publish` 404 — stale token); npm latest is still 0.5.9. The maintainer needs to refresh the token and publish the prepared package, then verify the public tarball and a fresh `pi install`.
+
 ## 0.5.9: GitHub and npm public; release verified
 
 - [GitHub v0.5.9](https://github.com/DiamondGo/spi/releases/tag/v0.5.9) is public/stable and latest, published 2026-12-25 06:14:15 UTC, from source **`be5afe81ee9b0739738e0d9b43e1c8433031a165`**. It removes the unprotected-execution confirmation for Claude Code, agy and Cursor sessions.

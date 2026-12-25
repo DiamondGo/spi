@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import type { AppSettings } from '../../../../shared/types'
 import type { AgentHistoryRow } from '../../../../shared/agent/api'
 import type { AgentPersistentReference } from '../../../../shared/agent/types'
 import {
@@ -106,6 +107,7 @@ export function AgentSidebar({
   api,
   fs,
   homeDir,
+  settings,
   readOnly,
   onPersistLayout,
 }: {
@@ -114,28 +116,21 @@ export function AgentSidebar({
   api: AgentExtendedApi
   fs: AgentFsPort
   homeDir: string
+  settings: AppSettings
   readOnly: boolean
   onPersistLayout: () => void
 }): React.JSX.Element {
   const t = useAgentT()
-  const [selectedBackendId, setSelectedBackendId] = useState<string>('')
-  const [selectedProfileId, setSelectedProfileId] = useState<string>('')
   const [dirCountByPath, setDirCountByPath] = useState<Record<string, number>>({})
 
-  useEffect(() => {
-    if (!state.backends.length) return
-    const current = state.backends.find(b => b.agentBackendId === selectedBackendId)
-    const chosen = current ?? state.backends.find(b => b.availability?.status !== 'unavailable') ?? state.backends[0]
-    if (!chosen) return
-    if (chosen.agentBackendId !== selectedBackendId) {
-      setSelectedBackendId(chosen.agentBackendId)
-    }
-    if (!chosen.profiles.some(p => p.id === selectedProfileId)) {
-      setSelectedProfileId(chosen.profiles[0]?.id ?? '')
-    }
-  }, [state.backends, selectedBackendId, selectedProfileId])
-
-  const activeBackend = state.backends.find(b => b.agentBackendId === selectedBackendId)
+  // Default for new sessions comes from Settings (defaultBackendId/defaultProfileId),
+  // falling back to the first usable backend's first profile.
+  const usableBackend = (b: (typeof state.backends)[number]) => b.availability?.status !== 'unavailable' && b.profiles.length > 0
+  const activeBackend = state.backends.find(b => b.agentBackendId === settings.defaultBackendId && usableBackend(b))
+    ?? state.backends.find(usableBackend)
+    ?? state.backends[0]
+  const selectedBackendId = activeBackend?.agentBackendId ?? ''
+  const selectedProfileId = activeBackend?.profiles.find(p => p.id === settings.defaultProfileId)?.id ?? activeBackend?.profiles[0]?.id ?? ''
 
   async function handleSelectDir(dir: string): Promise<void> {
     store.setSelectedDir(dir)
@@ -182,49 +177,6 @@ export function AgentSidebar({
           </button>
         </AgentTooltipControl>
       </div>
-
-      {state.backends.length > 0 && (
-        <div className="agent-backend-picker">
-          <label>
-            <span>{t('后端')}</span>
-            <select
-              aria-label={t('后端')}
-              data-control="backend"
-              value={selectedBackendId}
-              onChange={e => {
-                const nextId = e.target.value
-                setSelectedBackendId(nextId)
-                const nextBackend = state.backends.find(b => b.agentBackendId === nextId)
-                setSelectedProfileId(nextBackend?.profiles[0]?.id ?? '')
-              }}
-            >
-              {state.backends.map(b => (
-                <option key={b.agentBackendId} value={b.agentBackendId}>
-                  {b.label}
-                  {b.availability?.status === 'unavailable' ? ` (${t('不可用')})` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {activeBackend && activeBackend.profiles.length > 0 && (
-            <label>
-              <span>{t('配置')}</span>
-              <select
-                aria-label={t('配置')}
-                data-control="profile"
-                value={selectedProfileId}
-                onChange={e => setSelectedProfileId(e.target.value)}
-              >
-                {activeBackend.profiles.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
 
       {state.viewMode === 'dir' ? (
         <AgentSidebarSplit

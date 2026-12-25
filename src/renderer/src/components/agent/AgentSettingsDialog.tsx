@@ -153,6 +153,56 @@ export function AgentSettingsDialog({
           </p>
         )}
 
+        {state.backends.length > 0 && (
+          <fieldset className="node-settings" data-section="default-backend">
+            <legend>{t('新建会话默认')}</legend>
+            <label className="app-settings-row">
+              <span>{t('默认后端')}</span>
+              <select
+                data-setting="defaultBackend"
+                aria-label={t('默认后端')}
+                value={settings.defaultBackendId ?? ''}
+                disabled={busy}
+                onChange={e => {
+                  const next = state.backends.find(b => b.agentBackendId === e.target.value)
+                  void save({ defaultBackendId: e.target.value, defaultProfileId: next?.profiles[0]?.id ?? '' })
+                }}
+              >
+                <option value="">{t('自动（第一个可用）')}</option>
+                {state.backends.map(b => (
+                  <option key={b.agentBackendId} value={b.agentBackendId}>
+                    {b.label}{b.availability?.status === 'unavailable' ? ` (${t('不可用')})` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(() => {
+              const backend = state.backends.find(b => b.agentBackendId === (settings.defaultBackendId ?? ''))
+                ?? state.backends.find(b => b.profiles.length > 0)
+              return backend && backend.profiles.length > 0 ? (
+                <label className="app-settings-row">
+                  <span>{t('默认配置')}</span>
+                  <select
+                    data-setting="defaultProfile"
+                    aria-label={t('默认配置')}
+                    value={settings.defaultProfileId ?? ''}
+                    disabled={busy}
+                    onChange={e => void save({ defaultProfileId: e.target.value })}
+                  >
+                    <option value="">{t('自动（第一个）')}</option>
+                    {backend.profiles.map(p => (
+                      <option key={p.id} value={p.id}>{p.label}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null
+            })()}
+            <p className="settings-help">
+              {t('新建会话（侧栏新建、打开目录）默认使用这里选择的后端和配置；不选则用第一个可用后端。已打开的会话不受影响。')}
+            </p>
+          </fieldset>
+        )}
+
         <fieldset className="node-settings" data-section="backend-availability">
           <legend>{t('后端状态')}</legend>
           <ul className="agent-backend-status-list">

@@ -12,6 +12,7 @@ import {
 } from 'react'
 
 const useClientLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+import { Lexer } from 'marked'
 import {
   validateAgentInteractionAnswer,
   type AgentInteraction,
@@ -471,7 +472,7 @@ function AgentMessageContent({
         if (block.kind === 'text') {
           return (
             <div key={block.id} className="assistant-text" onCopy={copyHandler(block.text)}>
-              {renderMarkdown(block.text)}
+              <AssistantMarkdown text={block.text} cacheKey={block.id} />
               {block.complete && <CopyBtn text={block.text} />}
             </div>
           )
@@ -1268,43 +1269,154 @@ export function AgentPendingOutbox({
   )
 }
 
-function renderMarkdown(text: string): ReactNode {
-  const parts = text.split(/```/)
-  return parts.map((p, i) => {
-    if (i % 2 === 1) {
-      const nl = p.indexOf('\n')
-      const lang = nl >= 0 ? p.slice(0, nl).trim() : ''
-      const code = nl >= 0 ? p.slice(nl + 1) : p
-      return (
-        <div key={i} className="code-block">
-          {lang && <div className="code-lang">{lang}</div>}
-          <pre>{code}</pre>
-          <CopyBtn text={code} />
-        </div>
-      )
-    }
-    return <Inline key={i} text={p} />
-  })
+type MdToken = { type: string; raw?: string; [key: string]: any }
+type MdCache = { key: string; text: string; tokens: MdToken[] }
+
+function lexMarkdown(text: string): MdToken[] {
+  return new Lexer({ gfm: true }).lex(text) as MdToken[]
 }
 
-function Inline({ text }: { text: string }): ReactNode {
-  // Keep the tree flat: one nested Inline per token can overflow React's stack
-  // on long streamed replies, even though each individual token is small.
-  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g
-  const nodes: ReactNode[] = []
-  let offset = 0
-  let match: RegExpExecArray | null
-  while ((match = re.exec(text)) !== null) {
-    if (match.index > offset) nodes.push(text.slice(offset, match.index))
-    const token = match[0]
-    nodes.push(token.startsWith('**')
-      ? <strong key={match.index}>{token.slice(2, -2)}</strong>
-      : <code key={match.index} className="inline-code">{token.slice(1, -1)}</code>)
-    offset = match.index + token.length
+/**
+ * Streaming-incremental lexing: when the new text strictly extends the previous
+ * one, only the last token can have changed, so re-lex from its start offset
+ * and keep every earlier token. Any other edit falls back to a full lex.
+ */
+function lexIncrementalMarkdown(prev: MdCache | null, text: string): MdToken[] {
+  if (!prev || prev.text === text) return prev?.tokens ?? lexMarkdown(text)
+  if (!text.startsWith(prev.text) || prev.tokens.length === 0) return lexMarkdown(text)
+  let start = 0
+  for (let i = 0; i < prev.tokens.length - 1; i++) start += prev.tokens[i].raw?.length ?? 0
+  if (start > prev.text.length || start >= text.length) return lexMarkdown(text)
+  return [...prev.tokens.slice(0, -1), ...lexMarkdown(text.slice(start))]
+}
+
+// Keyed by block id so streaming deltas re-lex only the last token even when
+// the component remounts; capped to keep long sessions bounded.
+const mdTokenCache = new Map<string, MdCache>()
+
+function AssistantMarkdown({ text, cacheKey }: { text: string; cacheKey: string }): ReactNode {
+  const tokens = useMemo(() => {
+    const prev = mdTokenCache.get(cacheKey) ?? null
+    const next: MdCache = { key: cacheKey, text, tokens: lexIncrementalMarkdown(prev, text) }
+    if (!mdTokenCache.has(cacheKey) && mdTokenCache.size >= 64) {
+      mdTokenCache.delete(mdTokenCache.keys().next().value as string)
+    }
+    mdTokenCache.set(cacheKey, next)
+    return next.tokens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, cacheKey])
+  return <div className="md-content">{renderBlockTokens(tokens)}</div>
+}
+
+function safeMdHref(href: string): boolean {
+  return /^(?:https?:|mailto:|#)/i.test(href)
+}
+
+function renderInlineTokens(tokens: MdToken[] | undefined): ReactNode {
+  if (!tokens) return null
+  return tokens.map((token, i) => renderInlineToken(token, i))
+}
+
+function renderInlineToken(token: MdToken, key: number): ReactNode {
+  switch (token.type) {
+    case 'text':
+    case 'escape':
+      return <Fragment key={key}>{token.text ?? ''}</Fragment>
+    case 'strong':
+      return <strong key={key}>{renderInlineTokens(token.tokens)}</strong>
+    case 'em':
+      return <em key={key}>{renderInlineTokens(token.tokens)}</em>
+    case 'del':
+      return <del key={key}>{renderInlineTokens(token.tokens)}</del>
+    case 'codespan':
+      return <code key={key} className="inline-code">{token.text}</code>
+    case 'link':
+      return safeMdHref(token.href ?? '')
+        ? <a key={key} href={token.href} target="_blank" rel="noopener noreferrer">{renderInlineTokens(token.tokens) ?? token.text}</a>
+        : <span key={key}>{renderInlineTokens(token.tokens) ?? token.text}</span>
+    case 'image': {
+      const match = /^data:([^;,]+);base64,/.exec(token.href ?? '')
+      if (match && SAFE_IMAGE_MIME.test(match[1])) {
+        return <img key={key} className="md-image" src={token.href} alt={token.text ?? ''} />
+      }
+      return <span key={key}>{token.text ?? ''}</span>
+    }
+    case 'br':
+      return <br key={key} />
+    case 'checkbox':
+      return <input key={key} type="checkbox" className="md-task" disabled checked={!!token.checked} />
+    case 'html':
+      // Inline raw HTML is shown as escaped text; only block-level html is dropped.
+      return <Fragment key={key}>{token.text ?? ''}</Fragment>
+    default:
+      return <Fragment key={key}>{token.text ?? ''}</Fragment>
   }
-  if (offset === 0) return text
-  if (offset < text.length) nodes.push(text.slice(offset))
-  return nodes
+}
+
+function renderBlockTokens(tokens: MdToken[], inListItem = false): ReactNode {
+  return tokens.map((token, i) => renderBlockToken(token, i, inListItem))
+}
+
+function renderBlockToken(token: MdToken, key: number, inListItem = false): ReactNode {
+  switch (token.type) {
+    case 'heading': {
+      const children = renderInlineTokens(token.tokens)
+      switch (token.depth) {
+        case 1: return <h1 key={key} className="md-heading">{children}</h1>
+        case 2: return <h2 key={key} className="md-heading">{children}</h2>
+        case 3: return <h3 key={key} className="md-heading">{children}</h3>
+        case 4: return <h4 key={key} className="md-heading">{children}</h4>
+        case 5: return <h5 key={key} className="md-heading">{children}</h5>
+        default: return <h6 key={key} className="md-heading">{children}</h6>
+      }
+    }
+    case 'paragraph':
+      return inListItem
+        ? <Fragment key={key}>{renderInlineTokens(token.tokens)}</Fragment>
+        : <p key={key} className="md-p">{renderInlineTokens(token.tokens)}</p>
+    case 'text':
+      return <Fragment key={key}>{renderInlineTokens(token.tokens) ?? token.text}</Fragment>
+    case 'checkbox':
+      return <input key={key} type="checkbox" className="md-task" disabled checked={!!token.checked} />
+    case 'code':
+      return (
+        <div key={key} className="code-block">
+          {token.lang && <div className="code-lang">{token.lang}</div>}
+          <pre>{token.text}</pre>
+          <CopyBtn text={token.text} />
+        </div>
+      )
+    case 'list':
+      return token.ordered
+        ? <ol key={key} className="md-list" start={token.start || undefined}>{token.items.map((item: MdToken, j: number) => renderListItem(item, j))}</ol>
+        : <ul key={key} className="md-list">{token.items.map((item: MdToken, j: number) => renderListItem(item, j))}</ul>
+    case 'blockquote':
+      return <blockquote key={key} className="md-quote">{renderBlockTokens(token.tokens)}</blockquote>
+    case 'table':
+      return (
+        <div key={key} className="md-table-wrap">
+          <table className="md-table">
+            <thead><tr>{token.header.map((cell: MdToken, j: number) => (
+              <th key={j} style={{ textAlign: cell.align || undefined }}>{renderInlineTokens(cell.tokens)}</th>
+            ))}</tr></thead>
+            <tbody>{token.rows.map((row: MdToken[], r: number) => (
+              <tr key={r}>{row.map((cell: MdToken, j: number) => (
+                <td key={j} style={{ textAlign: cell.align || undefined }}>{renderInlineTokens(cell.tokens)}</td>
+              ))}</tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )
+    case 'hr':
+      return <hr key={key} className="md-hr" />
+    default:
+      // space, def, html (raw HTML is not rendered) and anything unknown.
+      return null
+  }
+}
+
+function renderListItem(item: MdToken, key: number): ReactNode {
+  return <li key={key} className={item.task ? 'md-task-item' : undefined}>{renderBlockTokens(item.tokens, true)}</li>
 }
 
 function CopyBtn({ text }: { text: string }): React.JSX.Element {

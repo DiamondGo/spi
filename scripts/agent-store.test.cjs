@@ -2292,6 +2292,28 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       store.dispose()
     })
 
+    await check('openDirectory prefers the settings default backend/profile and falls back when it is unavailable', async () => {
+      const h = createHostHarness()
+      const preferences = { get: async () => ({ theme: 'dark', language: 'en', confirmOnExit: true, defaultBackendId: 'fixture-b', defaultProfileId: 'test-profile' }), update: async patch => patch }
+      const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock(), preferences })
+      await store.initialize()
+      const opened = await store.openDirectory('/preferred')
+      assert.ok(opened, 'openDirectory must open a session')
+      assert.equal(opened.agentBackendId, 'fixture-b')
+      assert.equal(opened.profileId, 'test-profile')
+      store.dispose()
+
+      const h2 = createHostHarness()
+      const badPreferences = { get: async () => ({ theme: 'dark', language: 'en', confirmOnExit: true, defaultBackendId: 'missing-backend', defaultProfileId: 'missing-profile' }), update: async patch => patch }
+      const store2 = new AgentStore({ host: { kind: 'local' }, api: h2.api, bootstrap: createBootstrapMock(), preferences: badPreferences })
+      await store2.initialize()
+      const fallback = await store2.openDirectory('/fallback')
+      assert.ok(fallback, 'openDirectory must fall back when the default is not usable')
+      assert.equal(fallback.agentBackendId, 'fixture-a')
+      assert.equal(fallback.profileId, 'test-profile')
+      store2.dispose()
+    })
+
     completed = true
     console.log(`RESULT PASS ${passed} agent-store checks`)
   } finally {

@@ -546,6 +546,71 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       } finally { store.dispose() }
     })
 
+    await check('assistant Markdown renders headings, lists, tables, links, quotes, tasks and code blocks; streaming extension stays incremental and correct', async () => {
+      const md = [
+        '# Title',
+        '',
+        'Intro with **bold**, *em*, ~~del~~ and [docs](https://example.com).',
+        '',
+        '- one',
+        '- [x] done task',
+        '- two',
+        '  - nested',
+        '',
+        '1. first',
+        '2. second',
+        '',
+        '| a | b |',
+        '|:--|--:|',
+        '| 1 | 2 |',
+        '',
+        '> quoted **text**',
+        '',
+        '---',
+        '',
+        '```ts',
+        'const x = 1',
+        '```',
+      ].join('\n')
+      const renderMd = async (text) => {
+        const { store, key } = await seedStoreWithTab(AgentStore, makePorts(), {
+          messages: [{ id: 'md', role: 'assistant', complete: true, blocks: [{ id: 'stream-md', messageId: 'md', kind: 'text', text, complete: true }] }],
+        })
+        try {
+          return renderToStaticMarkup(React.createElement(AgentI18nProvider, { language: 'en' }, React.createElement(AgentChatView, { tab: store.getState().tabs[key], store, readOnly: false })))
+        } finally { store.dispose() }
+      }
+      const html = await renderMd(md)
+      assert.ok(html.includes('<h1 class="md-heading">Title</h1>'))
+      assert.ok(html.includes('<strong>bold</strong>'))
+      assert.ok(html.includes('<em>em</em>'))
+      assert.ok(html.includes('<del>del</del>'))
+      assert.ok(html.includes('<a href="https://example.com" target="_blank" rel="noopener noreferrer">docs</a>'))
+      assert.ok(html.includes('<ul class="md-list">'))
+      assert.ok(html.includes('<ol class="md-list"'))
+      assert.ok(html.includes('type="checkbox"') && html.includes('class="md-task"') && html.includes('checked'))
+      assert.ok(html.includes('<table class="md-table">'))
+      assert.ok(html.includes('<blockquote class="md-quote">'))
+      assert.ok(html.includes('<hr class="md-hr"'))
+      assert.ok(html.includes('class="code-block"'))
+      assert.ok(html.includes('<div class="code-lang">ts</div>'))
+      assert.ok(html.includes('const x = 1'))
+      assert.ok(!html.includes('# Title'))
+      // Streaming: same block id, text extended — incremental re-lex must keep
+      // earlier blocks and pick up the new trailing list item.
+      const partial = '# Title\n\nIntro with **bold**.'
+      const first = await renderMd(partial)
+      assert.ok(first.includes('<h1 class="md-heading">Title</h1>'))
+      assert.ok(first.includes('<strong>bold</strong>'))
+      const extended = await renderMd(partial + '\n\n- streamed item')
+      assert.ok(extended.includes('<h1 class="md-heading">Title</h1>'))
+      assert.ok(extended.includes('<strong>bold</strong>'))
+      assert.ok(extended.includes('streamed item'))
+      // A non-extension (replaced text) falls back to a full lex.
+      const replaced = await renderMd('## Replaced heading')
+      assert.ok(replaced.includes('<h2 class="md-heading">Replaced heading</h2>'))
+    })
+
     await check('completed interaction audit survives an empty pending snapshot without resurrecting answers or controls', async () => {
       const { store, key } = await seedStoreWithTab(AgentStore, makePorts(), { interactions: [], messages: [] })
       const tab = store.getState().tabs[key]
@@ -872,6 +937,8 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
             })
           )
         )
+        assert.ok(localSettingsHtml.includes('data-setting="defaultBackend"'), 'settings exposes default backend picker')
+        assert.ok(localSettingsHtml.includes('data-setting="defaultProfile"'), 'settings exposes default profile picker')
         assert.ok(localSettingsHtml.includes('data-setting="piPath"'))
         assert.ok(localSettingsHtml.includes('data-setting="nodePath"'))
         assert.ok(localSettingsHtml.includes('data-section="backend-availability"'))

@@ -1,5 +1,23 @@
 # Distribution verification / 分发验收
 
+## 0.5.9: GitHub and npm public; release verified
+
+- [GitHub v0.5.9](https://github.com/DiamondGo/spi/releases/tag/v0.5.9) is public/stable and latest, published 2026-12-25 06:14:15 UTC, from source **`be5afe81ee9b0739738e0d9b43e1c8433031a165`**. It removes the unprotected-execution confirmation for Claude Code, agy and Cursor sessions.
+- [Native release 51732434050](https://github.com/DiamondGo/spi/actions/runs/51732434050) and [Checks 51732430170](https://github.com/DiamondGo/spi/actions/runs/51732430170) passed on that exact source. All **11 public assets** were uploaded (Linux x64/arm64 tar.gz, macOS arm64/x64 zip, install.sh, installer, manifest, SHA256SUMS, Mac build reports). The manifest's four targets match `SHA256SUMS` byte-for-byte on hash and size (darwin-arm64 `89a52bb2…f7f6`, 126,058,175 bytes; darwin-x64, linux-arm64 and linux-x64 likewise).
+- **npm `spi-agent-gui@0.5.9` is public and npm latest is 0.5.9.** The anonymously downloaded tarball contains exactly seven files (no desktop binaries), SHA-256 `57c73c3af150ca53e93a845f034faad27ba8703c89563b4bf8ecc29a7ff14841`, integrity `sha512-8yyKk4s2…Ot9Mg==`.
+
+## 0.5.8: GitHub and npm public; release verified
+
+- [GitHub v0.5.8](https://github.com/DiamondGo/spi/releases/tag/v0.5.8) is public, published 2026-12-25 04:47:55 UTC, from source **`c837c02709d7cce280f6c1e8468755e5b9b3a2dc`** (tag moved from the `00fe787` release commit across the ACP reply/update ordering fix and the bundled-adapter release-check fix). It adds the Claude Code backend with the ACP adapter bundled in the app.
+- [Native release 51724735015](https://github.com/DiamondGo/spi/actions/runs/51724735015) and Checks passed on the final source. The earlier `5f7818f` Native release run failed and was superseded without changing the published tag. All **11 public assets** were uploaded.
+- **npm `spi-agent-gui@0.5.8` is public** (SHA-1 `34a349eb66c4af23e05407206a55cb04f5e37d57`, integrity `sha512-TyXy5b9m…Omlx1w==`).
+
+## 0.5.7: GitHub and npm public; release verified
+
+- [GitHub v0.5.7](https://github.com/DiamondGo/spi/releases/tag/v0.5.7) is public, published 2026-12-24 17:53:37 UTC, from source **`9afe9a8f9b13e69cf8f8234db5f605c821cdee34`** (tag moved from the `57c6ce2` release commit across a native title wait fix). It adds agy manual compaction and upgrades Cursor to a persistent ACP process.
+- [Native release 51632706491](https://github.com/DiamondGo/spi/actions/runs/51632706491) and Checks passed on the final source; the first `57c6ce2` Native release run failed and was superseded. All **11 public assets** were uploaded.
+- **npm `spi-agent-gui@0.5.7` is public** (SHA-1 `9a31b4cb202895b03de2403aa6c4fb4ff4cf2638`, integrity `sha512-llE967N7…VuJVRA==`).
+
 ## 0.5.6: GitHub and npm public; pinned/latest installations verified
 
 - [GitHub v0.5.6](https://github.com/DiamondGo/spi/releases/tag/v0.5.6) is public/stable and latest, from source **`d844ad41534234beaff709deeba50b39f9731a2e`**. It fixes switching a fresh session to agy from the title bar.

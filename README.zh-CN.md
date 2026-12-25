@@ -4,13 +4,13 @@
 
 **sPi（Simple Pi Agent GUI）** 是基于 Electron + React 的 **Pi Coding Agent 桌面客户端**。每个打开的会话使用独立 Pi RPC 子进程，沿用用户的模型、认证、skills 和扩展。
 
-> **0.5.6（GitHub 与 npm 均已公开）：**[新增 Antigravity (agy) 后端](docs/releases/0.5.5.md)，通过 `agy acp` 支持按会话选模型、模式、历史、图片、斜杠命令、上下文用量、审批、YOLO、停止和恢复；删除 agy 会话不可恢复。[0.5.6](docs/releases/0.5.6.md) 修复从标题栏把新会话切换到 agy 失败的问题。同时包含 0.5.4 的纯 ACP Cursor 后端。GitHub 四平台原生门禁及匿名附件校验已通过；npm 0.5.6 已公开且为 latest，公开载荷及固定版本／latest 隔离 Pi 安装均已验收（[验收记录](docs/verification.md)）。
+> **0.5.9（GitHub 与 npm 均已公开）：**[0.5.9](docs/releases/0.5.9.md) 去掉 Claude Code、agy、Cursor 会话的无保护执行确认——新会话第一条消息直接发送。[0.5.8](docs/releases/0.5.8.md) 新增[Claude Code 后端](docs/claude-backend.md)，ACP 适配器打包进应用内。[0.5.7](docs/releases/0.5.7.md) 增加 agy 手动压缩，并把 Cursor 升级为常驻 ACP 进程。三个版本均已在 GitHub 公开（各 11 个附件、四平台原生门禁、manifest 哈希已校验），npm 已公开且 `latest` 为 0.5.9（[验收记录](docs/verification.md)）。
 
-> **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI，发送前明确确认无保护执行风险；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
+> **Cursor 安全边界：**[Cursor CLI 后端](docs/cursor-backend.md)要求自行安装并登录 CLI；不提供 sPi 逐工具审批，不启用 YOLO、不绕过 Cursor 权限，Stop 也不保证外部工具已结束。已配对远程控制端可在主机上确认执行。CLI／GUI 夹具测试通过不等于真实 Cursor 服务端验收。
 >
-> **agy（Antigravity CLI）后端：**[agy 后端](docs/agy-backend.md)通过 `agy acp` 使用你自己安装并登录的 agy，支持历史、按会话选模型、模式、图片、斜杠命令、上下文用量、停止和恢复。与 Cursor 一样需要明确确认无保护执行，sPi 无法拦截 agy 自身设置已允许的操作。删除 agy 会话不可恢复。
+> **agy（Antigravity CLI）后端：**[agy 后端](docs/agy-backend.md)通过 `agy acp` 使用你自己安装并登录的 agy，支持历史、按会话选模型、模式、图片、斜杠命令、上下文用量、停止和恢复。与 Cursor 一样在 sPi 侧没有执行前门控，sPi 无法拦截 agy 自身设置已允许的操作。删除 agy 会话不可恢复。
 >
-> **Claude Code 后端：**[Claude Code 后端](docs/claude-backend.md)把开源 ACP 适配器打包进应用（无需 npm，应用内升级即可获得），驱动你自己安装并登录的 `claude`（≥ 2.1.327）。支持历史、改名、按会话选模型、思考级别、快速模式和权限模式、插话（Steer）、提问卡片、图片、斜杠命令、上下文用量、压缩、停止和恢复。与 Cursor、agy 一样需要明确确认无保护执行。删除 Claude Code 会话不可恢复。
+> **Claude Code 后端：**[Claude Code 后端](docs/claude-backend.md)把开源 ACP 适配器打包进应用（无需 npm，应用内升级即可获得），驱动你自己安装并登录的 `claude`（≥ 2.1.327）。支持历史、改名、按会话选模型、思考级别、快速模式和权限模式、插话（Steer）、提问卡片、图片、斜杠命令、上下文用量、压缩、停止和恢复。与 Cursor、agy 一样在 sPi 侧没有执行前门控。删除 Claude Code 会话不可恢复。
 
 ## 功能
 

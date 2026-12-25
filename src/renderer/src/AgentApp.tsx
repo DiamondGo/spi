@@ -48,6 +48,7 @@ export default function AgentApp({
       bootstrap: ports.bootstrap,
       terminal: ports.terminal,
       terminalApi: ports.terminalApi,
+      preferences: ports.preferences,
       getRemoteWindow: ports.remote ? () => ports.remote!.getWindow() : undefined,
       onWindowChanged: ports.remote?.onWindowChanged ? listener => ports.remote!.onWindowChanged!(listener) : undefined,
     })
@@ -321,6 +322,7 @@ export default function AgentApp({
                     api={ports.api}
                     fs={ports.fs}
                     homeDir={homeDir}
+                    settings={settings}
                     readOnly={readOnly}
                     onPersistLayout={() => void store.persistLayout().catch(() => {})}
                   />

@@ -49,6 +49,7 @@ import type {
   AgentExtendedApi,
   AgentExtendedBackendDescriptor,
   AgentLocalizedError,
+  AgentPreferencesPort,
   AgentPinsChangedEvent,
   AgentSessionHealthCheck,
   AgentSessionMode,
@@ -139,6 +140,7 @@ export interface AgentStorePorts {
   terminal?: AgentTerminalClient
   terminalApi?: AgentTerminalLocalApi
   remoteWindow?: RemoteWindowInfo | null
+  preferences?: AgentPreferencesPort
   getRemoteWindow?(): Promise<RemoteWindowInfo | null>
   onWindowChanged?: (listener: (info: RemoteWindowInfo | null) => void) => () => void
 }
@@ -1475,6 +1477,21 @@ export class AgentStore {
   private openableBackend() {
     return this.state.backends.find(b => b.availability?.status !== 'unavailable' && b.profiles.length > 0)
   }
+
+  /** Preferred backend/profile from settings (defaultBackendId/defaultProfileId), falling back to the first usable backend's first profile. */
+  private async openableBackendWithDefault(): Promise<{ backend: AgentExtendedBackendDescriptor; profileId: string } | null> {
+    let preferredBackendId: string | undefined
+    let preferredProfileId: string | undefined
+    try {
+      const settings = await this.ports.preferences?.get()
+      preferredBackendId = settings?.defaultBackendId
+      preferredProfileId = settings?.defaultProfileId
+    } catch { /* fall through to first usable backend */ }
+    const usable = (b: AgentExtendedBackendDescriptor) => b.availability?.status !== 'unavailable' && b.profiles.length > 0
+    const backend = this.state.backends.find(b => b.agentBackendId === preferredBackendId && usable(b)) ?? this.state.backends.find(usable)
+    if (!backend) return null
+    return { backend, profileId: backend.profiles.find(p => p.id === preferredProfileId)?.id ?? backend.profiles[0].id }
+  }
   /** Launch requests wait (unacknowledged) until a backend can open them, e.g. after Pi is configured. */
   hasOpenableBackend(): boolean {
     return Boolean(this.openableBackend())
@@ -1505,16 +1522,19 @@ export class AgentStore {
     // re-run drain) joins the in-flight open instead of minting a duplicate session.
     const pending = this.openingDirectories.get(cwd)
     if (pending) return pending
-    const backend = this.openableBackend()
-    if (!backend) {
-      this.setState(prev => ({ ...prev, globalError: { kind: 'ui', code: 'backend-unavailable' } }))
-      return null
-    }
-    const request = this.openSession({
-      agentBackendId: backend.agentBackendId,
-      profileId: backend.profiles[0].id,
-      cwd,
-    }).finally(() => {
+    // Claim the single flight before awaiting preferences, so concurrent opens join it.
+    const request = (async (): Promise<AgentTabState | null> => {
+      const picked = await this.openableBackendWithDefault()
+      if (!picked) {
+        this.setState(prev => ({ ...prev, globalError: { kind: 'ui', code: 'backend-unavailable' } }))
+        return null
+      }
+      return this.openSession({
+        agentBackendId: picked.backend.agentBackendId,
+        profileId: picked.profileId,
+        cwd,
+      })
+    })().finally(() => {
       if (this.openingDirectories.get(cwd) === request) this.openingDirectories.delete(cwd)
     })
     this.openingDirectories.set(cwd, request)

@@ -110,6 +110,9 @@ export interface AppSettings {
   theme: AppTheme
   language: AppLanguage
   confirmOnExit: boolean
+  /** Backend and profile used when a new session is created (sidebar or launch). Unset = first available backend's first profile. */
+  defaultBackendId?: string
+  defaultProfileId?: string
 }
 
 export interface AppUpdateState {

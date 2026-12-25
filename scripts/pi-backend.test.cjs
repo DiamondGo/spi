@@ -263,16 +263,13 @@ async function check(name, fn) { await fn(); checks++; console.log('PASS', name)
     Object.defineProperty(f.ui, 'live', { configurable: true, get() { if (++reads === 2) f.backend.capabilities.safety.preExecutionGate.level = 'unknown'; return true } })
     nativeExecution(f, 'late-native'); assert.equal(f.pi.wire.at(-1).value, 'deny')
   })
-  await check('known unprotected Pi tasks require trusted nonpersistent host consent; no UI/Stop still deny and close discards consent', async () => {
+  await check('known unprotected Pi tasks go straight through; no UI/Stop still deny and close ends the runtime', async () => {
     const f = await setup(), owner = f.backend.native
     f.backend.capabilities.safety.preExecutionGate.level = 'unsupported'
-    await assert.rejects(f.session.submit({ id: 'unconfirmed', text: 'blocked', images: [] }), errorCode('unavailable'))
-    assert.equal(taskCommands(f).length, 0)
     const context = { agentBackendId: 'pi', sessionId: f.id, protection: PI_EXECUTION_PROTECTION, readCapabilities: () => f.backend.capabilities }
     const read = () => owner.executionFacts(f.id, { runtime: f.pi, generation: f.yolo.execution.state(f.id)?.generation })
-    f.backend.manager.acknowledgeUnprotectedExecution(context, read, { sessionId: f.id, generation: f.yolo.execution.state(f.id).generation, scope: 'unprotected-execution' })
     assert.throws(() => f.backend.writes.setAutomationEnabled(f.id, true), errorCode('unsupported'))
-    await f.session.submit({ id: 'confirmed', text: 'explicitly confirmed task', images: [] }); assert.equal(taskCommands(f).length, 1)
+    await f.session.submit({ id: 'direct', text: 'first task, no confirmation', images: [] }); assert.equal(taskCommands(f).length, 1)
     f.ui.live = false
     await assert.rejects(f.backend.writes.legacyPrompt(f.id, 'no UI', 'normal'), errorCode('unavailable'))
     nativeExecution(f); assert.equal(f.pi.wire.at(-1).value, 'deny'); assert.equal(taskCommands(f).length, 1)
@@ -285,7 +282,7 @@ async function check(name, fn) { await fn(); checks++; console.log('PASS', name)
     assert.equal(read().held, false, 'new-run event follows the successful prompt, never unblocks its admission beforehand')
     const remembered = read(); assert.equal(f.backend.manager.canAcceptExecution(() => remembered, context, 'enqueue').allowed, true)
     await f.backend.writes.close(f.id)
-    assert.equal(f.backend.manager.canAcceptExecution(() => remembered, context, 'enqueue').allowed, false, 'even a synthetic old healthy snapshot cannot reuse a closed owner receipt')
+    assert.equal(f.backend.manager.canAcceptExecution(read, context, 'enqueue').allowed, false, 'a closed owner has no live generation to admit on')
   })
   await check('unprotected tasks resume after Stop completes, with no synthetic start before prompt/queue/compact/naming admission', async () => {
     for (const mode of ['standard', 'legacy', 'priority', 'outbox', 'compact', 'naming']) {
@@ -293,16 +290,15 @@ async function check(name, fn) { await fn(); checks++; console.log('PASS', name)
       f.backend.capabilities.safety.preExecutionGate.level = 'unsupported'
       const context = { agentBackendId: 'pi', sessionId: f.id, protection: PI_EXECUTION_PROTECTION, readCapabilities: () => f.backend.capabilities }
       const read = () => owner.executionFacts(f.id, { runtime: f.pi, generation: f.yolo.execution.state(f.id)?.generation })
-      const confirm = () => f.backend.manager.acknowledgeUnprotectedExecution(context, read, { sessionId: f.id, generation: read().generation, scope: 'unprotected-execution' })
-      confirm(); f.pi.clearGate = deferred()
+      f.pi.clearGate = deferred()
       const stopping = f.session.cancel(); await tick()
       assert.equal(read().stopping, true)
       for (const invoke of [() => f.backend.writes.legacyPrompt(f.id, 'not during Stop', 'normal'), () => f.backend.writes.compact(f.id), () => f.backend.writes.suggestName(f.id)]) await assert.rejects(invoke(), errorCode('unavailable'))
-      assert.throws(confirm, errorCode('unavailable')); assert.equal(taskCommands(f).length, 0)
+      assert.equal(taskCommands(f).length, 0)
       f.pi.clearGate.resolve(); await stopping
       assert.equal(read().stopping, false); assert.equal(read().held, true)
       nativeExecution(f, 'old-run-stays-held'); assert.equal(f.pi.wire.at(-1).value, 'deny')
-      confirm(); assert.equal(read().held, true, 'explicit confirmation does not release the old run')
+      assert.equal(read().held, true, 'new work does not release the old run before reaching the backend')
       if (mode === 'standard') await f.session.submit({ id: 'next', text: 'next task', images: [] })
       if (mode === 'legacy') await f.backend.writes.legacyPrompt(f.id, 'next task', 'normal')
       if (mode === 'priority') await f.backend.writes.submitMessage(f.id, { clientId: 'next', text: 'next task', priority: true })

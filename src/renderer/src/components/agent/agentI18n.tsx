@@ -62,7 +62,6 @@ const uiErrorLabels: Record<AgentUiErrorCode, string> = {
   'restore-failed': '恢复保存的会话引用失败；该标签未当作新会话重开。',
   'dir-open-failed': '无法打开目录：{path}',
   'validation-failed': '表单验证未通过，请检查必填项与格式限制。',
-  'unprotected-consent-required': '此会话所属后端缺少执行前安全门控；继续前需要当前代际的知情确认。',
   'cleanup-pending': '历史记录已从磁盘删除，但清理快捷引用失败，可在状态恢复后重试。',
   'backend-unavailable': '后端不可用。',
   'backend-switch-session-used': '无法切换后端：原会话已被使用，草稿和附件仍保留在原会话。',

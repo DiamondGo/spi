@@ -388,7 +388,6 @@ export class PiManager {
     this.contextRequests.delete(id)
     this.compactions.forget(id)
     const token = randomUUID()
-    this.policies.forgetExecutionAcknowledgement('pi', id)
     const generation = this.yolo.open(id)
     if (!reuseId) this.messages.open(id)
     let started = false
@@ -499,8 +498,7 @@ export class PiManager {
     s.onExit = () => {
       rejectReady(new Error(s.failureMessage || 'Pi exited before the session became ready'))
       if (this.sessions.get(id) !== s) return
-      this.policies.forgetExecutionAcknowledgement('pi', id)
-      this.observedCompactions.delete(id)
+        this.observedCompactions.delete(id)
       this.extensionUi.cancel(id)
       this.extensionUi.forget(id)
       for (const pending of this.titleResults.values()) if (pending.session === s) pending.reject(new Error('Pi session exited during AI naming'))
@@ -675,8 +673,7 @@ export class PiManager {
       freeze: () => {
         // The selection changes before notification; an observer failure cannot skip the fences below.
         if (this.yolo.executionState(id)) try { this.yolo.setEnabled(id, false) } catch { /* Already disabled. */ }
-        this.policies.forgetExecutionAcknowledgement('pi', id)
-        this.health.set(id, { status: 'recovering', checkedAt: Date.now() })
+            this.health.set(id, { status: 'recovering', checkedAt: Date.now() })
         if (this.yolo.isReady(id)) this.yolo.hold(id)
         this.messages.freeze(id)
         this.extensionUi.cancel(id)
@@ -723,7 +720,6 @@ export class PiManager {
     const s = this.sessions.get(sessionId)
     if (!s) return
     this.closing.add(sessionId)
-    this.policies.forgetExecutionAcknowledgement('pi', sessionId)
     if (s.hasExited) {
       this.observedCompactions.delete(sessionId)
       this.messages.close(sessionId); this.yolo.close(sessionId)
@@ -751,7 +747,7 @@ export class PiManager {
     this.unsubscribeYolo()
     const sessions = [...this.sessions]
     // Freeze every session before any permission observer can run during shutdown.
-    for (const [id] of sessions) { this.closing.add(id); this.policies.forgetExecutionAcknowledgement('pi', id); if (this.yolo.isReady(id)) this.yolo.hold(id) }
+    for (const [id] of sessions) { this.closing.add(id); if (this.yolo.isReady(id)) this.yolo.hold(id) }
     this.extensionUi.closeAll()
     const waits = sessions.map(([id, session]) => {
       this.messages.close(id)

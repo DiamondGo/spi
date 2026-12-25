@@ -43,11 +43,6 @@ async function setup(options = {}) {
 }
 const snapshot = h => h.manager.getSessionSnapshot(h.id)
 const ready = h => until(async () => { const s = await snapshot(h); return s.state.ready && s.state.transport.status === 'healthy' && s }, 'agy connected')
-function consent(h) {
-  const target = { sessionId: h.id, generation: h.target().generation }
-  const challenge = h.manager.executionConsent(target, 'test-principal', 'test-challenge', lease)
-  h.manager.confirmExecution(target, 'test-principal', challenge.challengeId, lease)
-}
 const settle = (h, n = 1) => until(async () => { const s = await snapshot(h); return s.state.task?.status === 'settled' && s.state.task.id.endsWith(':task:' + n) && s }, 'task settled')
 const send = (h, text, images) => h.writes.submitMessage(h.id, { clientId: 'message-' + Math.random().toString(36).slice(2), text, ...(images ? { images } : {}) })
 const marker = h => fs.existsSync(path.join(h.cwd, 'agy-acp-marker'))
@@ -79,10 +74,9 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.equal(s.capabilities.optional.historyDelete.scope[0], AGENT_HISTORY_PERMANENT_DELETE_SCOPE)
       assert.equal(s.capabilities.safety.preExecutionGate.level, 'unsupported')
     })
-    await check('the first turn needs informed consent; manual approval offers only one-shot choices and replies once', async () => {
+    await check('the first turn goes straight to manual approval with only one-shot choices and replies once', async () => {
       const h = await setup(); await ready(h)
-      await assert.rejects(send(h, 'tool please'), code('unavailable'))
-      consent(h); await send(h, 'always tool')
+      await send(h, 'always tool')
       const approval = await pending(h)
       assert.deepEqual(approval.fields[0].choices.map(c => c.id), ['allow', 'deny']); assert.equal(approval.approval.toolName, 'run_command')
       assert.equal(marker(h), false)
@@ -98,7 +92,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.equal(s.state.displayName, 'Fixture always tool...')
     })
     await check('denial fails the tool without running it; YOLO answers allow-once automatically', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'tool deny'); const approval = await pending(h)
       await h.session.answer(approval.id, { kind: 'submit', values: { action: 'deny' } })
       let s = await settle(h); assert.equal(marker(h), false); assert.equal(s.tools[0].status, 'failed'); assert.equal(s.tools[0].output[0].text, 'user denied permission')
@@ -108,7 +102,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.ok(h.events.some(e => e.change.type === 'interaction-result' && e.change.result.resolution === 'auto-allow-once'))
     })
     await check('Stop sends session/cancel, cancels the turn and keeps the same conversation usable', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'slow count')
       await until(() => h.manager.currentSessionSnapshot(h.id).messages.some(m => m.role === 'assistant' && m.blocks.some(b => b.kind === 'text' && b.text.includes('3 '))), 'streaming')
       const result = await h.session.cancel(); assert.equal(result.status, 'requested')
@@ -121,7 +115,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.equal(acp(h).filter(x => x.method === 'initialize').length, 1)
     })
     await check('stopping a turn that waits for approval answers the native request as cancelled', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'tool wait'); await pending(h)
       await h.session.cancel()
       const s = await settle(h); assert.equal(s.state.task.outcome, 'cancelled'); assert.equal(marker(h), false)
@@ -129,7 +123,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.deepEqual(acp(h).filter(x => x.permission).map(x => x.permission), [{ outcome: 'cancelled' }])
     })
     await check('model and mode selection apply to this conversation; reopening replays history and restores the model', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await h.session.operations.models.select('fx-carbon-high')
       await h.session.operations.options.set('mode', 'plan')
       await assert.rejects(h.session.operations.models.select('nope'), code('invalid-request'))
@@ -150,11 +144,11 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.equal(s.state.selectedModelKey, 'fx-carbon-high')
       assert.deepEqual(acp(again).filter(x => x.method === 'session/set_model').map(x => x.params.modelId), ['fx-carbon-high', 'fx-carbon-high'])
       assert.deepEqual(s.state.contextUsage, { tokens: 4242, contextWindow: 1048576, percent: 4242 / 1048576 * 100 })
-      consent(again); await send(again, 'second'); s = await settle(again)
+      await send(again, 'second'); s = await settle(again)
       assert.match(assistantText(s), /echo: second model: fx-carbon-high/)
     })
     await check('history lists native conversations by directory, and deletion is permanent and idempotent', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'list me'); await settle(h)
       const reference = h.manager.currentSessionSnapshot(h.id).identity.reference
       let rows = await h.manager.catalog.list({ agentBackendId: 'agy', cwd: h.cwd })
@@ -187,7 +181,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       const s = await ready(h); assert.match(s.identity.reference.locator, /^[0-9a-f-]{36}$/)
     })
     await check('an unexpected exit fails the turn, marks the transport exited and recovery reloads the conversation', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'first'); await settle(h)
       setMarker(h, 'crash-on-prompt')
       await send(h, 'second'); const s = await settle(h, 2)
@@ -204,11 +198,9 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.equal(s.capabilities.optional.models.level, 'unsupported')
       assert.ok(notifications(h).includes('agy-models-unavailable'))
     })
-    await check('manual compaction requires consent, sends /compact with instructions, blocks queued messages and degrades when unavailable', async () => {
+    await check('manual compaction sends /compact with instructions, blocks queued messages and degrades when unavailable', async () => {
       const h = await setup(); await ready(h)
       await until(() => h.manager.currentSessionSnapshot(h.id).capabilities.optional.compaction.level === 'supported', 'compaction capability')
-      await assert.rejects(h.session.operations.compaction.compact(), code('unavailable'))
-      consent(h)
       await assert.rejects(h.session.operations.compaction.compact('bad\0instruction'), code('invalid-request'))
       await send(h, 'before compact'); let s = await settle(h)
       assert.equal(s.state.contextUsage.tokens, 1000)
@@ -236,23 +228,23 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL agy tes
       assert.equal(h.backend.outbox.snapshot(h.id).paused, true)
       assert.equal(h.backend.outbox.snapshot(h.id).items.length, 1)
 
-      const unsupportedSession = await setup({ markers: ['no-compact'] }); await ready(unsupportedSession); consent(unsupportedSession)
+      const unsupportedSession = await setup({ markers: ['no-compact'] }); await ready(unsupportedSession)
       await until(() => unsupportedSession.manager.currentSessionSnapshot(unsupportedSession.id).capabilities.optional.commands.level === 'supported', 'commands without compact')
       assert.equal(unsupportedSession.manager.currentSessionSnapshot(unsupportedSession.id).capabilities.optional.compaction.level, 'unsupported')
       await assert.rejects(unsupportedSession.session.operations.compaction.compact(), code('unsupported'))
     })
     await check('images are sent as ACP image blocks, and refused when agy does not accept them', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       const image = { mimeType: 'image/png', data: Buffer.from('png').toString('base64') }
       await send(h, 'look', [image]); const s = await settle(h)
       assert.match(assistantText(s), /images: 1 image\/png/)
       assert.deepEqual(acp(h).find(x => x.method === 'session/prompt').params.prompt.map(b => b.type), ['image', 'text'])
       assert.equal(s.messages[0].blocks[0].kind, 'image')
-      const none = await setup({ markers: ['no-images'] }); await ready(none); consent(none)
+      const none = await setup({ markers: ['no-images'] }); await ready(none)
       await assert.rejects(send(none, 'look', [image]), code('unsupported'))
     })
     await check('closing waits for the owned server to exit, and shutdown refuses new work', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'slow shutdown')
       await until(() => h.manager.currentSessionSnapshot(h.id).state.execution === 'running', 'running')
       const closing = h.manager.closeAll()

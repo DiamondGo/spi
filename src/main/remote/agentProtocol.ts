@@ -9,7 +9,7 @@ export const INCOMPATIBLE_AGENT_PROTOCOL = 'The host runs an incompatible sPi ve
 export type RemotePermission = 'read' | 'control'
 export const AGENT_CALL_POLICY = Object.freeze({
   backends: 'read', list: 'read', open: 'control', snapshot: 'read', eventsSince: 'read', subscribe: 'read', close: 'control',
-  checkHealth: 'control', recover: 'control', rename: 'control', executionConsent: 'control', acknowledgeExecution: 'control',
+  checkHealth: 'control', recover: 'control', rename: 'control',
   pins: 'read', togglePin: 'control', cleanupDeleted: 'control', submit: 'control', steer: 'control', followUp: 'control', cancel: 'control', answer: 'control',
   setAutomation: 'control', editMessage: 'control', updateMessage: 'control', finishEditing: 'control', cancelMessage: 'control', resumeMessages: 'control',
   models: 'read', selectModel: 'control', setOption: 'control', commands: 'read', invokeCommand: 'control', contextUsage: 'read', compact: 'control', suggestName: 'control',

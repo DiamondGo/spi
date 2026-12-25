@@ -281,15 +281,6 @@ function createHostHarness(hostId = 'local') {
         calls.push(['rename', req])
         return manager.rename(req.target, req.name, lease)
       }),
-    executionConsent: target =>
-      wrap(async () => {
-        calls.push(['executionConsent', target])
-        return { challengeId: `chal-${target.sessionId}-${target.generation}` }
-      }),
-    acknowledgeExecution: req =>
-      wrap(async () => {
-        calls.push(['acknowledgeExecution', req])
-      }),
     pins: () =>
       wrap(async () => {
         calls.push('pins')
@@ -597,7 +588,7 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       storeRemote.dispose()
     })
 
-    await check('new-session backend replacement preserves cwd, draft, attachments and tab position, but not model or consent', async () => {
+    await check('new-session backend replacement preserves cwd, draft, attachments and tab position, but not model', async () => {
       const h = createHostHarness()
       const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
       await store.initialize()
@@ -608,7 +599,6 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       const images = [{ mimeType: 'image/png', data: 'aW1hZ2U=' }]
       store.setPendingImages(source.key, images)
       await store.selectModel(source.key, 'fast')
-      store.patchTab(source.key, tab => ({ ...tab, ui: { ...tab.ui, unprotectedConsentGeneration: source.binding.generation } }))
       assert.equal(store.canSelectBackend(source.key), true)
       const next = await store.selectBackend(source.key, 'fixture-b')
       assert.ok(next)
@@ -617,7 +607,6 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       assert.equal(next.cwd, '/new')
       assert.equal(next.ui.draft, 'unsent 中文')
       assert.deepEqual(next.ui.pendingImages, images)
-      assert.equal(next.ui.unprotectedConsentGeneration, undefined)
       assert.equal(next.snapshot.state.selectedModelKey, 'balanced')
       assert.equal(next.snapshot.automation.enabled, false)
       assert.equal(store.getState().tabs[source.key], undefined)
@@ -1370,25 +1359,16 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       assert.equal(store.getState().tabs[tab.key].ui.draft, '')
       assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 1)
 
-      // 5. Unprotected execution backend requires explicit consent before /compact or triggerCompact
+      // 5. Unprotected execution backend needs no confirmation: /compact goes straight through.
       const unprotectedCaps = fixtureCapabilities()
       unprotectedCaps.optional.compaction.level = 'supported'
       unprotectedCaps.safety.preExecutionGate.level = 'unsupported'
       session.replaceCapabilities(unprotectedCaps)
-      store.setDraft(tab.key, '/compact after consent')
-      await assert.rejects(store.submitDraft(tab.key))
-      assert.equal(store.getState().tabs[tab.key].ui.needsUnprotectedConfirmation, true)
-      assert.deepEqual(store.getState().tabs[tab.key].ui.operationError, { kind: 'ui', code: 'unprotected-consent-required' })
-      assert.equal(store.getState().tabs[tab.key].ui.draft, '/compact after consent')
-      await assert.rejects(store.triggerCompact(tab.key, 'via button'))
-      assert.equal(store.getState().tabs[tab.key].ui.needsUnprotectedConfirmation, true)
-      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 1)
-
-      assert.equal(await store.acknowledgeUnprotectedExecution(tab.key), true)
-      await store.triggerCompact(tab.key, 'via button')
-      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 2)
+      store.setDraft(tab.key, '/compact without consent')
       await store.submitDraft(tab.key)
       assert.equal(store.getState().tabs[tab.key].ui.draft, '')
+      assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 2)
+      await store.triggerCompact(tab.key, 'via button')
       assert.equal(h.calls.filter(c => Array.isArray(c) && c[0] === 'compact').length, 3)
       store.dispose()
     })
@@ -1614,60 +1594,18 @@ function createBootstrapMock(initialPhase = 'ready', initialLayout = {}) {
       registration.close()
     })
 
-    await check('server-issued executionConsent/acknowledgeExecution blocks implicit consent, handles failure and generation change', async () => {
+    await check('unprotected backend submits on first open with no confirmation step', async () => {
       const h = createHostHarness()
       const store = new AgentStore({ host: { kind: 'local' }, api: h.api, bootstrap: createBootstrapMock() })
       await store.initialize()
       const tab = await store.openSession({ agentBackendId: 'fixture-a', profileId: 'test-profile', cwd: '/work' })
-      const session = h.sessionsById.get(tab.sessionId)
       const caps = fixtureCapabilities()
       caps.safety.preExecutionGate.level = 'unsupported'
-      session.replaceCapabilities(caps)
-
-      // 1. Zero implicit confirmation: submitting without explicit click fails and sends no consent calls
-      store.setDraft(tab.key, 'needs consent')
-      await assert.rejects(store.submitDraft(tab.key))
-      assert.equal(store.getState().tabs[tab.key].ui.needsUnprotectedConfirmation, true)
-      assert.equal(store.getState().tabs[tab.key].ui.unprotectedConsentGeneration, undefined)
-      assert.equal(h.calls.some(c => Array.isArray(c) && c[0] === 'executionConsent'), false)
-
-      // 2. executionConsent failure does NOT grant UI consent
-      const origConsent = h.api.executionConsent
-      h.api.executionConsent = async () => ({ ok: false, error: { code: 'unavailable' } })
-      assert.equal(await store.acknowledgeUnprotectedExecution(tab.key), false)
-      assert.equal(store.getState().tabs[tab.key].ui.unprotectedConsentGeneration, undefined)
-      h.api.executionConsent = origConsent
-
-      // 3. acknowledgeExecution failure does NOT grant UI consent
-      const origAck = h.api.acknowledgeExecution
-      h.api.acknowledgeExecution = async () => ({ ok: false, error: { code: 'conflict' } })
-      assert.equal(await store.acknowledgeUnprotectedExecution(tab.key), false)
-      assert.equal(store.getState().tabs[tab.key].ui.unprotectedConsentGeneration, undefined)
-      h.api.acknowledgeExecution = origAck
-
-      // 4. Generation change mid-flight does NOT grant UI consent to old or new generation
-      const gate = deferred()
-      h.api.acknowledgeExecution = async req => {
-        await gate.promise
-        return origAck(req)
-      }
-      const pendingAck = store.acknowledgeUnprotectedExecution(tab.key)
-      await tick()
-      const replaced = await h.manager.recover({ sessionId: tab.sessionId, generation: tab.binding.generation }, { assertCurrent() {} })
-      await tick()
-      gate.resolve()
-      assert.equal(await pendingAck, false)
-      assert.equal(store.getState().tabs[tab.key].binding.generation, replaced.generation)
-      assert.equal(store.getState().tabs[tab.key].ui.unprotectedConsentGeneration, undefined)
-
-      // 5. Successful explicit consent on current generation unlocks submission once for that generation
-      h.api.acknowledgeExecution = origAck
       h.sessionsById.get(tab.sessionId).replaceCapabilities(caps)
-      await tick()
-      assert.equal(await store.acknowledgeUnprotectedExecution(tab.key), true)
-      assert.equal(store.getState().tabs[tab.key].ui.unprotectedConsentGeneration, replaced.generation)
+      store.setDraft(tab.key, 'first message, no click')
       await store.submitDraft(tab.key)
       assert.equal(store.getState().tabs[tab.key].ui.draft, '')
+      assert.equal(store.getState().tabs[tab.key].ui.operationError, undefined)
       store.dispose()
     })
 

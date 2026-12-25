@@ -8,7 +8,6 @@ const load = require('./fixtures/source-module-loader.cjs').createSourceLoader(r
 const { AgentManager } = load('src/main/agents/agentManager.ts')
 const { ClaudeAgentBackend } = load('src/main/agents/backends/claude/claudeAgentBackend.ts')
 const { findClaudeLauncher } = load('src/main/agents/backends/claude/runtime.ts')
-const lease = { assertCurrent() {} }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until(read, description, timeout = 180000) {
   const end = Date.now() + timeout
@@ -30,9 +29,6 @@ const assistantText = s => s.messages.filter(m => m.role === 'assistant').flatMa
   const open = async (sessionId, reference) => {
     await manager.openSession({ identity: { agentBackendId: 'claude', profileId: 'acp', sessionId, ...(reference ? { reference } : {}) }, cwd })
     const s = await until(async () => { const value = await manager.getSessionSnapshot(sessionId); if (value.state.transport.status === 'exited') throw Error('Claude exited: ' + JSON.stringify(value.notifications)); return value.state.ready && value }, 'Claude connected')
-    const target = manager.listSessionBindings().find(binding => binding.sessionId === sessionId)
-    const challenge = manager.executionConsent({ sessionId, generation: target.generation }, 'native', 'native-challenge', lease)
-    manager.confirmExecution({ sessionId, generation: target.generation }, 'native', challenge.challengeId, lease)
     return s
   }
   const writes = manager.getBackendOperations('claude')

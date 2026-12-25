@@ -19,7 +19,6 @@ export type AgentProtection = { kind: 'protected' | 'unprotected' | 'unknown'; f
 export type AgentExecutionAdmission = 'enqueue' | 'deliver'
 export interface AgentCapabilityPolicies {
   canAcceptExecution(read: AgentExecutionFactsReader, context: AgentCapabilityContext, phase: AgentExecutionAdmission): AgentGateDecision
-  forgetExecutionAcknowledgement(agentBackendId: string, sessionId: string): void
   canEnableYolo(context: AgentCapabilityContext, approvalScope: string): AgentGateDecision
   getAutoToolAnswer(read: AgentExecutionFactsReader, enabled: () => boolean, context: AgentCapabilityContext, interaction: AgentInteraction): AgentInteractionAnswer | null
 }
@@ -63,16 +62,16 @@ export function canEnableYolo(context: AgentCapabilityContext, approvalScope: st
   } catch { return denied('unknown-safety') }
 }
 export function capabilityExecutionAdmission(read: AgentExecutionFactsReader, context: AgentCapabilityContext, phase: AgentExecutionAdmission,
-  consent: (generation: number, fingerprint: string) => boolean = () => false, protection = inspectExecutionProtection(context)): AgentGateDecision {
+  protection = inspectExecutionProtection(context)): AgentGateDecision {
   if (protection.kind === 'unknown') return denied('unknown-safety')
   // Keep protected backends' per-operation lifecycle rules: do not borrow tool execution/compaction
   // admission here (e.g. busy/held submit may enqueue, and the old prompt has no new UI condition).
   if (protection.kind === 'protected') return { allowed: true }
+  // Unprotected backends have no pre-execution gate to confirm: a live runtime generation is enough.
   let facts: Readonly<AgentExecutionFacts> | undefined
   try { facts = read() } catch { return denied('stale-runtime') }
   if (!facts || !Number.isSafeInteger(facts.generation) || facts.generation < 1 || facts.retired || facts.exited) return denied('stale-runtime')
   const generation = facts.generation
-  if (!consent(generation, protection.fingerprint)) return denied('confirmation-required')
   if (phase === 'deliver') {
     const decision = agentSafetyDecisions.canAnswerInteraction(read)
     if (!decision.allowed) return decision
@@ -116,7 +115,6 @@ export function autoToolAnswer(read: AgentExecutionFactsReader, enabled: () => b
 }
 export const agentCapabilityPolicies: AgentCapabilityPolicies = Object.freeze({
   canAcceptExecution: capabilityExecutionAdmission,
-  forgetExecutionAcknowledgement() {},
   canEnableYolo,
   getAutoToolAnswer: autoToolAnswer
 })

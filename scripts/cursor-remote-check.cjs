@@ -13,24 +13,15 @@ module.exports = async function ({ host, controller, viewer, workspace, waitFor,
   await controller.eval(`(()=>{const e=document.querySelector('.agent-backend-picker [data-control="backend"]');e.value='cursor';e.dispatchEvent(new Event('change',{bubbles:true}))})()`)
   await waitFor(() => controller.eval(`document.querySelector('.agent-backend-picker [data-control="backend"]').value==='cursor'&&!document.querySelector('.btn-new').disabled`), 'remote Cursor selected')
   await controller.eval(`document.querySelector('.btn-new').click()`)
-  await waitFor(() => controller.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='cursor'&&!!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'remote Cursor consent warning')
+  await waitFor(() => controller.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='cursor'`), 'remote Cursor session opened')
   const id = await controller.eval(`document.querySelector('.session-tab.active').dataset.sessionId`), target = await H.target(controller, id)
   try {
     assert.ok((await H.agent(host, 'list')).some(row => row.sessionId === id))
     const before = journal().length
-    await denied(controller, 'submit', { target, message: { clientId: 'v3-cursor-before-consent', text: 'help' } })
     await denied(viewer, 'open', { agentBackendId: 'cursor', profileId: 'acp', cwd: workspace })
-    await denied(viewer, 'executionConsent', target)
-    const challenge = await H.agent(controller, 'executionConsent', target)
-    await denied(viewer, 'acknowledgeExecution', { target, challengeId: challenge.challengeId })
     await denied(viewer, 'submit', { target, message: { clientId: 'v3-cursor-viewer-denied', text: 'update' } })
     assert.equal(journal().length, before)
     assert.equal((await H.agent(host, 'list')).filter(row => row.identity.agentBackendId === 'cursor').length, 1)
-    // Same controller principal can confirm its challenge; a read-only attempt
-    // must not consume it. This is deliberately NOT a separate host-local grant.
-    await H.agent(controller, 'acknowledgeExecution', { target, challengeId: challenge.challengeId })
-    await controller.eval(`document.querySelector('[data-action="acknowledge-unprotected"]').click()`)
-    await waitFor(() => controller.eval(`!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'remote GUI confirmation acknowledged over v3')
     await viewer.eval(`window.__cursorV3Events=[];window.spi.agent.onEvent(e=>{if(e.sessionId===${JSON.stringify(id)})window.__cursorV3Events.push(e)})`)
     const listed = await H.agent(viewer, 'list'), granted = listed.find(row => row.sessionId === id)
     assert.ok(granted, 'host list must grant the viewer a read scope for this session')
@@ -47,10 +38,9 @@ module.exports = async function ({ host, controller, viewer, workspace, waitFor,
     const view = await H.snapshot(viewer, id)
     assert.equal(view.state.task.outcome, 'completed'); assert.equal(view.tools[0].output[0].text, 'SYNTHETIC_OUTPUT')
     assert.ok(!JSON.stringify(view).includes('PRIVATE_'))
-    await denied(viewer, 'executionConsent', target)
     await denied(viewer, 'submit', { target, message: { clientId: 'v3-cursor-viewer-after-consent', text: 'worker' } })
     assert.equal(journal().length, before + 1)
-    pass('real v3 Cursor: trusted controller opens/confirms/sends; viewer cannot open/confirm/send, can read; root-command text stays literal')
+    pass('real v3 Cursor: trusted controller opens/sends; viewer cannot open/send, can read; root-command text stays literal')
   } finally {
     await H.agent(controller, 'close', target)
     await waitFor(() => controller.eval(`!!document.querySelector('.session-tab[data-session-id="${restoreId}"]')`), 'original Pi tab retained after Cursor close')

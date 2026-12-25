@@ -97,11 +97,6 @@ export function AgentInputBar({
   const imagesSupported = caps?.optional.images.level !== 'unsupported'
   const compactSupported = caps?.optional.compaction.level === 'supported'
   const safetyUnknown = caps?.safety.preExecutionGate.level === 'unknown'
-  const safetyUnprotected = caps?.safety.preExecutionGate.level === 'unsupported'
-  const needsConsent =
-    safetyUnprotected &&
-    tab.binding !== null &&
-    tab.ui.unprotectedConsentGeneration !== tab.binding.generation
 
   const isRunning = Boolean(snapshot && snapshot.state.execution !== 'idle')
   const transportStatus = snapshot?.state.transport.status
@@ -274,26 +269,6 @@ export function AgentInputBar({
 
   return (
     <div className="input-bar-wrap" data-tab-key={tab.key}>
-      {(needsConsent || tab.ui.needsUnprotectedConfirmation) && (
-        <div
-          className="agent-unprotected-consent"
-          role="alert"
-          data-consent-required="unprotected-execution"
-        >
-          <span>
-            {t('已知无保护执行确认（仅本次打开的当前代际有效，不持久化、不开启 YOLO）')}
-          </span>
-          <button
-            type="button"
-            disabled={readOnly || tab.ui.acknowledgingConsent || tab.ui.backendSwitching}
-            data-action="acknowledge-unprotected"
-            onClick={() => void store.acknowledgeUnprotectedExecution(tab.key)}
-          >
-            {t('我已了解并允许当前会话代际执行')}
-          </button>
-        </div>
-      )}
-
       {safetyUnknown && (
         <div className="agent-safety-blocked" role="status" data-safety-blocked="unknown">
           {t('安全门控不可用')}

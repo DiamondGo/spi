@@ -72,9 +72,6 @@ export const agentEnglish: Record<string, string> = {
   '表单验证未通过，请检查必填项与格式限制。': 'Please complete all required fields within limits.',
   '此会话所属后端缺少执行前安全门控；继续前需要当前代际的知情确认。':
     'This session backend lacks a pre-execution safety gate; explicit generation-scoped confirmation is required before continuing.',
-  '已知无保护执行确认（仅本次打开的当前代际有效，不持久化、不开启 YOLO）':
-    'Unprotected execution acknowledgement (current generation in memory only; never persisted and does not enable YOLO)',
-  '我已了解并允许当前会话代际执行': 'Acknowledge and allow for this generation',
   '历史记录已从磁盘删除，但清理快捷引用失败，可在状态恢复后重试。':
     'History was deleted, but cleaning up shortcuts failed. You can retry after state becomes available.',
   '后端不可用。': 'Backend is unavailable.',

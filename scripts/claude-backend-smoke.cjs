@@ -14,7 +14,7 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   await choose('.agent-backend-picker [data-control="backend"]', 'claude')
   await waitFor(() => app.eval(`document.querySelector('.agent-backend-picker [data-control="backend"]').value==='claude'&&!document.querySelector('.btn-new').disabled`), 'Claude selected for new session')
   await app.eval(`document.querySelector('.btn-new').click()`)
-  await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='claude'&&!!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'Claude session with explicit unprotected consent')
+  await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='claude'`), 'Claude session opened')
   const id = await app.eval(`document.querySelector('.session-tab.active').dataset.sessionId`)
   await waitFor(async () => (await H.pollSnapshot(app, id))?.state.ready, 'Claude connected')
   const [spawn] = acp().filter(x => x.spawn).map(x => x.spawn)
@@ -35,8 +35,6 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
     await waitFor(() => app.eval(`!document.querySelector('.btn-send').disabled`), 'send button enabled')
     await app.eval(`document.querySelector('.btn-send').click()`)
   }
-  await app.eval(`document.querySelector('[data-action="acknowledge-unprotected"]').click()`)
-  await waitFor(() => app.eval(`!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'consent acknowledged')
   await send('always tool please')
   await waitFor(() => app.eval(`!!document.querySelector('fieldset[data-interaction-kind="tool-approval"] button[data-choice-id="allow-once"]')`), 'Claude approval card rendered')
   assert.equal(await app.eval(`!!document.querySelector('button[data-choice-id="allow-with-updates"]')`), false)

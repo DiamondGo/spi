@@ -147,8 +147,6 @@ function makePorts(overrides = {}) {
       pins: async () => ({ ok: true, value: [] }),
       togglePin: async () => ({ ok: true, value: [] }),
       cleanupDeleted: async () => ({ ok: true, value: { reference: { agentBackendId: 'fixture-memory', profileId: 'test-profile', locator: 'x' }, cleanup: 'complete' } }),
-      executionConsent: async () => ({ ok: true, value: { challengeId: 'chal-1' } }),
-      acknowledgeExecution: async () => ({ ok: true, value: undefined }),
       submit: async () => ({ ok: true, value: { id: 'm1' } }),
       steer: async () => ({ ok: true, value: { disposition: 'started' } }),
       followUp: async () => ({ ok: true, value: { disposition: 'queued' } }),
@@ -625,7 +623,7 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.ok(resolvedHtml.includes('YOLO 已自动回复 Allow（仅本次）'))
     })
 
-    await check('AgentApp renders model/options/YOLO/health/recovery-failed/unprotected consent/language without fault buttons when healthy', async () => {
+    await check('AgentApp renders model/options/YOLO/health/recovery-failed/language without fault buttons when healthy', async () => {
       const portsEn = makePorts({
         backends: [{ agentBackendId: 'fixture-memory', label: 'Fixture', profiles: [{ id: 'test-profile', label: 'Default' }], capabilities: makeCapabilities(), availability: { status: 'available' } }],
       })
@@ -653,7 +651,7 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.ok(!healthyHtml.includes('data-error-notice="true"'))
       healthyStore.dispose()
 
-      // Recovery-failed + unprotected execution confirmation + Chinese locale
+      // Recovery-failed + Chinese locale
       const portsZh = makePorts({
         backends: [{ agentBackendId: 'fixture-memory', label: 'Fixture', profiles: [{ id: 'test-profile', label: 'Default' }], capabilities: makeCapabilities(), availability: { status: 'available' } }],
       })
@@ -681,7 +679,6 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
       assert.ok(failedHtml.includes('data-health-mode="recovery-failed"'))
       assert.ok(failedHtml.includes('data-action="retry-recover"'))
       assert.ok(failedHtml.includes('data-action="close-failed-session"'))
-      assert.ok(failedHtml.includes('data-consent-required="unprotected-execution"'))
       assert.ok(failedHtml.includes('无法确认是否已交付'))
       failedStore.dispose()
     })
@@ -1029,8 +1026,6 @@ function seedStoreWithTab(AgentStore, ports, tabOverrides = {}) {
                 cancelling: false,
                 recovering: false,
                 checkingHealth: false,
-                acknowledgingConsent: false,
-                needsUnprotectedConfirmation: false,
                 interactionResolutions: {},
                 models: [],
                 modelsLoading: false,

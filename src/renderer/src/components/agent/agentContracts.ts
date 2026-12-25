@@ -99,10 +99,6 @@ export interface AgentPinsChangedEvent {
   profileId?: string
 }
 
-export interface AgentExecutionConsentChallenge {
-  challengeId: string
-}
-
 /** Narrow local extension over AgentLocalApi until shared/agent/api.ts adds these methods. */
 export interface AgentExtendedApi extends AgentLocalApi {
   onCatalogChanged?(listener: (event: AgentCatalogChangedEvent) => void): () => void
@@ -214,7 +210,6 @@ export type AgentUiErrorCode =
   | 'restore-failed'
   | 'dir-open-failed'
   | 'validation-failed'
-  | 'unprotected-consent-required'
   | 'cleanup-pending'
   | 'backend-unavailable'
   | 'backend-switch-session-used'

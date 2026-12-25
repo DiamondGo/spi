@@ -55,7 +55,7 @@ if(process.argv[2]!=='--isolated'){
  }
  ;(async()=>{try{
   await check('every Agent call has an explicit permission; old/native/machine routes and malformed DTOs are denied',()=>{
-   assert.equal(Object.keys(R.AGENT_CALL_POLICY).length,38)
+   assert.equal(Object.keys(R.AGENT_CALL_POLICY).length,36)
    for(const name of ['pi:find','pi:set-path','node:get-path','node:set-path','agent-state:get','session:prompt','terminal:write','evil:default-remote','agent:any-future'])assert.throws(()=>R.decodeAgentCall(name,[]))
    assert.equal(R.decodeAgentCall('agent:check-health',[{sessionId:'s',generation:1}]).permission,'control')
    for(const args of [[{sessionId:'s',generation:0}],[{sessionId:'s',generation:1,owner:'fake'}]])assert.throws(()=>R.decodeAgentCall('agent:snapshot',args))

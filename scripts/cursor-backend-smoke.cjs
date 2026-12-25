@@ -13,7 +13,7 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   await app.eval(`(()=>{const picker=document.querySelector('.agent-backend-picker [data-control="backend"]');picker.value='cursor';picker.dispatchEvent(new Event('change',{bubbles:true}))})()`)
   await waitFor(() => app.eval(`document.querySelector('.agent-backend-picker [data-control="backend"]').value==='cursor'&&document.querySelector('.agent-backend-picker [data-control="profile"]').value==='acp'&&!document.querySelector('.btn-new').disabled`), 'Cursor ACP selected for new session')
   await app.eval(`document.querySelector('.btn-new').click()`)
-  await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='cursor'&&!!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'Cursor session with explicit unprotected consent')
+  await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='cursor'`), 'Cursor session opened')
   await fill(app, 'unsent backend-switch draft')
   fs.writeFileSync(path.join(dir, 'cursor-fixture-slow-open'), '')
   for (const backend of ['pi', 'cursor']) {
@@ -32,8 +32,6 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   await waitFor(async () => (await H.pollSnapshot(app, id))?.state.ready, 'Cursor connected')
   assert.equal((await H.snapshot(app, id)).identity.profileId, 'acp')
   assert.equal(journal().length, 0)
-  const denied = await app.eval(`window.spi.agent.submit(${JSON.stringify({ target: await H.target(app, id), message: { clientId: 'without-consent', text: 'must not execute' } })})`)
-  assert.equal(denied.ok, false); assert.equal(journal().length, 0)
   assert.equal(await app.eval(`document.querySelector('.titlebar select[data-control="model"]').disabled`), true, 'ACP never offers a global model switch')
   assert.equal(await app.eval(`document.querySelector('.titlebar select[data-control="model"]').value`), 'Fixture Opus 5.5', 'active Cursor model is displayed read-only')
   await waitFor(() => app.eval(`!document.querySelector('.titlebar select[data-control="thinking"]')?.disabled`), 'Cursor mode option enabled')
@@ -41,15 +39,14 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   await app.eval(`(()=>{const s=document.querySelector('.titlebar select[data-control="thinking"]');s.value='plan';s.dispatchEvent(new Event('change',{bubbles:true}))})()`)
   await waitFor(async () => (await H.snapshot(app, id)).state.options[0].value === 'plan', 'Cursor mode switched to plan')
   assert.ok(acpJournal().some(x => x.method === 'session/set_config_option' && x.params.configId === 'mode' && x.params.value === 'plan'))
-  pass('Cursor connects persistently, shows read-only model, switches session mode and enforces consent')
+  pass('Cursor connects persistently, shows read-only model and switches session mode')
 
   const send = async text => {
     await fill(app, text)
     await waitFor(() => app.eval(`!document.querySelector('.btn-send').disabled`), 'send button enabled')
     await app.eval(`document.querySelector('.btn-send').click()`)
   }
-  await app.eval(`document.querySelector('[data-action="acknowledge-unprotected"]').click()`)
-  await waitFor(() => app.eval(`!document.querySelector('[data-action="acknowledge-unprotected"]')&&!document.querySelector('input[data-control="yolo"]').disabled`), 'consent acknowledged and optional YOLO available')
+  await waitFor(() => app.eval(`!document.querySelector('input[data-control="yolo"]').disabled`), 'optional YOLO available')
   await send('Cursor first GUI request')
   await waitFor(() => app.eval(`document.querySelector('.chat-messages').textContent.includes('SYNTHETIC_OUTPUT')&&document.querySelector('.chat-messages').textContent.includes('mode: plan done')`), 'Cursor text/tool output rendered')
   await waitFor(async () => (await H.snapshot(app, id)).state.task?.status === 'settled', 'Cursor first run settled')

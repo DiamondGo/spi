@@ -182,27 +182,18 @@ function host() {
     alive = false; drain.resolve(); await tick(); assert.equal(writes, 1, 'another current eligible UI keeps host queue deliverable')
     currentUi = false; queue.submit(target.sessionId, {clientId:'no-ui',text:'hold'}); await tick(); assert.equal(writes,1); assert.equal(queue.snapshot(target.sessionId).paused,true)
   })
-  await check('host-issued consent is target/principal/native-generation/fingerprint bound, single use, and unknown safety rejects', async () => {
+  await check('unprotected admission needs only a live generation; unknown safety rejects', async () => {
     const f = host(), target = await f.open(), caps = f.backend.capabilities
     caps.safety.preExecutionGate.level = 'unsupported'
     const facts = {generation:7,lifecycle:'open',health:'healthy',ready:true,liveUi:true,stopping:false,held:false,retired:false,exited:false}
     const context = { agentBackendId:'fixture-memory',sessionId:target.sessionId,protection:{scope:'fixture-gate',hooks:['tool-call','user-bash'],gates:{gateWhenNotReady:'not-ready',gateWithoutLiveUi:'no-ui',gateWhileStopped:'stop',gateDuringTransitions:'transitions'}},readCapabilities:()=>caps }
     f.backend.executionContext = () => ({context,read:()=>facts})
-    assert.throws(() => f.manager.requireSessionExecution(target,'deliver'),e=>e.code==='unavailable')
-    const caller = agentCallerLease(() => {}), one = f.manager.executionConsent(target,'a','challenge',caller)
-    assert.throws(() => f.manager.confirmExecution(target,'b',one.challengeId,caller), e => e.code==='conflict')
-    const two = f.manager.executionConsent(target,'a','challenge',caller)
-    f.manager.confirmExecution(target,'a',two.challengeId,caller)
     assert.equal(f.manager.canAcceptExecution(()=>facts,context,'deliver').allowed,true)
     f.manager.requireSessionExecution(target,'deliver')
-    assert.throws(() => f.manager.confirmExecution(target,'a',two.challengeId,caller), e=>e.code==='conflict')
-    const revoked = f.manager.executionConsent(target,'a','challenge',caller)
-    f.manager.forgetExecutionAcknowledgement('fixture-memory',target.sessionId)
-    assert.throws(() => f.manager.confirmExecution(target,'a',revoked.challengeId,caller),e=>e.code==='conflict')
-    const three = f.manager.executionConsent(target,'a','challenge',caller); facts.generation++
-    assert.throws(() => f.manager.confirmExecution(target,'a',three.challengeId,caller),e=>e.code==='conflict')
+    facts.generation++
+    assert.equal(f.manager.canAcceptExecution(()=>facts,context,'deliver').allowed,true)
     caps.safety.preExecutionGate.level='unknown'
-    assert.throws(() => f.manager.executionConsent(target,'a','challenge',caller),e=>e.code==='unsupported')
+    assert.throws(() => f.manager.requireSessionExecution(target,'deliver'),e=>e.code==='unsupported')
   })
   await check('catalog metadata/alias cleanup touches new local state only and partial delete receipt never repeats trash', async () => {
     const { createAgentStateStore } = load('src/main/config/agentStateStore.ts'), { createAgentBootstrap } = load('src/main/config/agentBootstrap.ts'), { createAgentCatalogState } = load('src/main/agents/agentCatalogState.ts')

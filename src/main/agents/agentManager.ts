@@ -1,4 +1,4 @@
-import { AgentOperationError, type AgentImage, type AgentMessageSubmission, type AgentOptionValue, type AgentUnprotectedExecutionAcknowledgement } from '../../shared/agent/types'
+import { AgentOperationError, type AgentImage, type AgentMessageSubmission, type AgentOptionValue } from '../../shared/agent/types'
 import type { AgentInteraction } from '../../shared/agent/interactions'
 import { AgentLifecycle } from './agentLifecycle'
 import { AgentCompaction } from './agentCompaction'
@@ -104,7 +104,7 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
       const creation = { ...structuredClone(context), emit: (event: import('../../shared/agent/events').AgentBackendEvent) => { if (this.sessions.get(context.identity.sessionId) === entry && entry.projection === projection) {
         if (event.change.type === 'identity') {
           const before = projection.binding().identity.reference, after = event.change.identity.reference
-          if (before && (!after || before.agentBackendId !== after.agentBackendId || before.profileId !== after.profileId || before.locator !== after.locator)) this.forgetExecutionAcknowledgement(entry.backendId, context.identity.sessionId)
+          if (before && (!after || before.agentBackendId !== after.agentBackendId || before.profileId !== after.profileId || before.locator !== after.locator)) { /* Identity changed: nothing consent-related to reset; admission re-reads live capabilities. */ }
         }
         projection.receive(event)
       } } }
@@ -200,7 +200,6 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
     let resolve!: () => void, reject!: (error: unknown) => void
     const closing = new Promise<void>((yes, no) => { resolve = yes; reject = no })
     entry.closing = closing; entry.mode = 'closing'
-    this.forgetExecutionAcknowledgement(entry.backendId, id)
     let work: Promise<void>
     try { work = runAgentBackground(() => entry.management!.close()) } catch { work = Promise.reject(new AgentOperationError('unavailable')) }
     // Backend freeze precedes callbacks; failure retains the owner for explicit retry.
@@ -264,7 +263,7 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
       if (committed) throw new AgentOperationError('conflict')
       // Native protective freeze has happened. From here cleanup/replacement is host-owned,
       // even if all invoking windows disappear; no prompt/answer/queue action is replayed.
-      committed = true; current(); this.forgetExecutionAcknowledgement(entry.backendId, target.sessionId)
+      committed = true; current()
       for (const listener of this.beforeRecovery) listener(target)
       if (this.outboxes.get(entry.backendId)?.hasSession(target.sessionId)) this.outboxes.get(entry.backendId)!.freeze(target.sessionId)
       old.setAutomation(false); old.lifecycle('recovering')
@@ -384,73 +383,12 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
     if (!decision.allowed) throw new AgentOperationError(['unknown-safety', 'unsupported'].includes(decision.reason) ? 'unsupported' : 'unavailable')
     entry.session!.validateOwner()
   }
-  private readonly challenges = new Map<string, { principal: string; target: AgentSessionTarget; fingerprint: string; nativeGeneration: number; expiresAt: number }>()
-  private challengeSequence = 0
-  executionConsent(target: AgentSessionTarget, principal: string, id: string, caller: AgentOperationLease): { challengeId: string } {
-    caller.assertCurrent()
-    const entry = this.targetSession(target)
-    if (entry.mode !== 'active') throw new AgentOperationError('unavailable')
-    entry.session!.validateOwner()
-    const source = this.listBackends().find(backend => backend.agentBackendId === entry.backendId)?.executionContext?.(target.sessionId)
-    if (!source) throw new AgentOperationError('unsupported')
-    const protection = inspectExecutionProtection(source.context), facts = source.read()
-    if (protection.kind !== 'unprotected') throw new AgentOperationError('unsupported')
-    if (!facts || !this.canAnswerInteraction(source.read).allowed || facts.retired || facts.exited || facts.stopping) throw new AgentOperationError('unavailable')
-    caller.assertCurrent(); entry.session!.validateOwner()
-    const challengeId = id + ':' + ++this.challengeSequence
-    if (this.challenges.size >= 1024) this.challenges.delete(this.challenges.keys().next().value!)
-    this.challenges.set(challengeId, { principal, target: { ...target }, fingerprint: protection.fingerprint, nativeGeneration: facts.generation, expiresAt: Date.now() + 60000 })
-    return { challengeId }
-  }
-  confirmExecution(target: AgentSessionTarget, principal: string, challengeId: string, caller: AgentOperationLease): void {
-    caller.assertCurrent()
-    const challenge = this.challenges.get(challengeId)
-    this.challenges.delete(challengeId)
-    const entry = this.targetSession(target)
-    if (!challenge || challenge.principal !== principal || challenge.target.sessionId !== target.sessionId || challenge.target.generation !== target.generation || entry.mode !== 'active' || challenge.expiresAt < Date.now()) throw new AgentOperationError('conflict')
-    entry.session!.validateOwner()
-    const source = this.listBackends().find(backend => backend.agentBackendId === entry.backendId)?.executionContext?.(target.sessionId)
-    if (!source || inspectExecutionProtection(source.context).fingerprint !== challenge.fingerprint || source.read()?.generation !== challenge.nativeGeneration) throw new AgentOperationError('conflict')
-    caller.assertCurrent()
-    this.acknowledgeUnprotectedExecution(source.context, source.read, { sessionId: target.sessionId, generation: challenge.nativeGeneration, scope: 'unprotected-execution' })
-  }
-  private readonly executionConsents = new Map<string, { generation: number; fingerprint: string }>()
-  private consentKey(context: Pick<AgentCapabilityContext, 'agentBackendId' | 'sessionId'>): string { return JSON.stringify([context.agentBackendId, context.sessionId]) }
   canAcceptExecution(read: AgentExecutionFactsReader, context: AgentCapabilityContext, phase: AgentExecutionAdmission) {
     if (this.shuttingDown) return { allowed: false as const, reason: 'stale-runtime' as const }
-    const key = this.consentKey(context), protection = inspectExecutionProtection(context)
-    if (protection.kind !== 'unprotected') this.executionConsents.delete(key)
-    const decision = capabilityExecutionAdmission(read, context, phase, (generation, fingerprint) => {
-      const consent = this.executionConsents.get(key)
-      if (!consent || consent.generation !== generation || consent.fingerprint !== fingerprint) { this.executionConsents.delete(key); return false }
-      return true
-    }, protection)
-    if (!decision.allowed && (decision.reason === 'unknown-safety' || decision.reason === 'stale-runtime')) this.executionConsents.delete(key)
-    return decision
+    return capabilityExecutionAdmission(read, context, phase)
   }
   canEnableYolo(context: AgentCapabilityContext, scope: string) { return this.shuttingDown ? { allowed: false as const, reason: 'stale-runtime' as const } : canEnableYolo(context, scope) }
   getAutoToolAnswer(read: AgentExecutionFactsReader, enabled: () => boolean, context: AgentCapabilityContext, interaction: AgentInteraction) { return autoToolAnswer(read, enabled, context, interaction, this) }
-  /** Trusted, informed host confirmation only. No IPC registration or permission/config mutation. */
-  acknowledgeUnprotectedExecution(context: AgentCapabilityContext, read: AgentExecutionFactsReader, acknowledgement: AgentUnprotectedExecutionAcknowledgement): void {
-    const protection = inspectExecutionProtection(context)
-    if (protection.kind !== 'unprotected') throw new AgentOperationError('unsupported')
-    const decision = this.canAnswerInteraction(read)
-    let facts: ReturnType<AgentExecutionFactsReader>
-    try { facts = read() } catch { throw new AgentOperationError('unavailable') }
-    if (!decision.allowed || !facts || !this.canAnswerInteraction(() => facts).allowed || facts.stopping || facts.retired || facts.exited) throw new AgentOperationError('unavailable')
-    if (!acknowledgement || acknowledgement.scope !== 'unprotected-execution' || acknowledgement.sessionId !== context.sessionId || acknowledgement.generation !== facts.generation || !Number.isSafeInteger(facts.generation)) throw new AgentOperationError('invalid-request')
-    const final = inspectExecutionProtection(context)
-    if (final.kind !== 'unprotected' || final.fingerprint !== protection.fingerprint) throw new AgentOperationError('unavailable')
-    const key = this.consentKey(context)
-    // Refresh only on a new explicit confirmation, never on ordinary task use.
-    this.executionConsents.delete(key)
-    if (this.executionConsents.size >= 1024) this.executionConsents.delete(this.executionConsents.keys().next().value!)
-    this.executionConsents.set(key, { generation: facts.generation, fingerprint: protection.fingerprint })
-  }
-  forgetExecutionAcknowledgement(agentBackendId: string, sessionId: string): void {
-    this.executionConsents.delete(this.consentKey({ agentBackendId, sessionId }))
-    for (const [id, challenge] of this.challenges) if (challenge.target.sessionId === sessionId) this.challenges.delete(id)
-  }
   private readonly registry = new AgentBackendRegistry()
   private readonly writes = new Map<string, AgentManagedOperations>()
   private readonly compactions = new Map<string, AgentCompaction>()
@@ -535,7 +473,6 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
   closeAll(): Promise<void> {
     if (this.shutdownPromise) return this.shutdownPromise
     this.shuttingDown = true
-    this.executionConsents.clear(); this.challenges.clear()
     for (const entry of this.sessions.values()) entry.projection.lifecycle('closing')
     for (const lifecycle of this.lifecycles.values()) lifecycle.close()
     for (const compaction of this.compactions.values()) compaction.close()

@@ -49,11 +49,6 @@ async function setup(options = {}) {
 }
 const snapshot = h => h.manager.getSessionSnapshot(h.id)
 const ready = h => until(async () => { const s = await snapshot(h); return s.state.ready && s.state.transport.status === 'healthy' && s }, 'cursor connected')
-function consent(h) {
-  const target = { sessionId: h.id, generation: h.target().generation }
-  const challenge = h.manager.executionConsent(target, 'test-principal', 'test-challenge', lease)
-  h.manager.confirmExecution(target, 'test-principal', challenge.challengeId, lease)
-}
 const settle = (h, n = 1) => until(async () => { const s = await snapshot(h); return s.state.task?.status === 'settled' && s.state.task.id.endsWith(':task:' + n) && s }, 'task settled ' + n)
 const send = (h, text, images, clientId = 'message-' + Math.random().toString(36).slice(2)) => h.writes.submitMessage(h.id, { clientId, text, ...(images ? { images } : {}) })
 const marker = h => fs.existsSync(path.join(h.cwd, 'cursor-acp-marker'))
@@ -88,11 +83,10 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(journal(h).length, 0)
       await assert.rejects(h.manager.openSession({ identity: { agentBackendId: 'cursor', profileId: 'default', sessionId: 'old-cli-profile' }, cwd: h.cwd }))
     })
-    await check('manual approval preserves consent, links tool metadata and replies once; YOLO answers allow-once', async () => {
+    await check('manual approval links tool metadata and replies once; YOLO answers allow-once', async () => {
       const h = await setup(); await ready(h)
       assert.equal((await snapshot(h)).automation.available, true)
-      await assert.rejects(send(h, 'manual'), code('unavailable'))
-      consent(h); await send(h, 'manual')
+      await send(h, 'manual')
       const approval = await pending(h)
       assert.deepEqual(approval.fields[0].choices.map(x => x.id), ['deny', 'one'])
       assert.equal(approval.approval.toolName, 'run_command')
@@ -115,7 +109,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(acpJournal(h).filter(x => x.method === 'initialize').length, 1, 'persistent server reused across turns')
     })
     await check('manual denial fails the tool without running it; ambiguous and foreign approvals are cancelled', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'deny'); const approval = await pending(h)
       await h.session.answer(approval.id, { kind: 'submit', values: { action: 'deny' } })
       let s = await settle(h); assert.equal(marker(h), false); assert.equal(s.tools[0].status, 'failed'); assert.equal(s.tools[0].output[0].text, 'user denied permission')
@@ -125,7 +119,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.deepEqual(acpJournal(h).filter(x => x.permission).map(x => x.permission), [{ outcome: 'selected', optionId: 'deny' }, { outcome: 'cancelled' }, { outcome: 'cancelled' }])
     })
     await check('Stop sends session/cancel, cancels waiting approvals and keeps the persistent conversation usable', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'slow count')
       await until(() => h.manager.currentSessionSnapshot(h.id).messages.some(m => m.role === 'assistant' && m.blocks.some(b => b.kind === 'text' && b.text.includes('2 '))), 'streaming')
       const receipt = await h.session.cancel(); assert.equal(receipt.status, 'requested')
@@ -142,7 +136,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(acpJournal(h).filter(x => x.method === 'initialize').length, 1)
     })
     await check('UI loss cancels the active turn and does not drain queued prompts when UI returns', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'FIXTURE_HANG')
       await until(() => journal(h).length === 1, 'hanging run')
       await send(h, 'queued before UI loss'); h.setLive(false)
@@ -150,7 +144,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(journal(h).length, 1); assert.equal(h.backend.outbox.snapshot(h.id).paused, true)
     })
     await check('mode selection, file diff projection, history listing and full session/load replay work end-to-end', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await h.session.operations.options.set('mode', 'plan')
       await assert.rejects(h.session.operations.options.set('mode', 'nope'), code('invalid-request'))
       await assert.rejects(h.writes.selectModel(h.id, 'fx-sonnet[context=200k]'), code('unsupported'))
@@ -179,7 +173,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(acpJournal(again).filter(x => x.method === 'session/load').length, 1)
     })
     await check('images, large prompts over 64 KiB, slash commands and optional usage updates work natively', async () => {
-      const h = await setup({ markers: ['usage'] }); await ready(h); consent(h)
+      const h = await setup({ markers: ['usage'] }); await ready(h)
       await until(() => h.manager.currentSessionSnapshot(h.id).capabilities.optional.commands.level === 'supported', 'commands ready')
       const image = { mimeType: 'image/png', data: Buffer.from('png').toString('base64') }
       await send(h, 'look', [image]); let s = await settle(h)
@@ -196,11 +190,11 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       s = await settle(h, 3)
       assert.equal(journal(h)[2].prompt, '/simplify src/')
 
-      const noImg = await setup({ markers: ['no-images'] }); await ready(noImg); consent(noImg)
+      const noImg = await setup({ markers: ['no-images'] }); await ready(noImg)
       await assert.rejects(send(noImg, 'look', [image]), code('unsupported'))
     })
     await check('prompts travel as literal ACP text; Outbox serializes edits and preserves idempotency', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'FIXTURE_WAIT', undefined, 'first-id')
       await until(() => journal(h).length === 1, 'first run started')
       await send(h, 'second', undefined, 'second-id'); await send(h, 'second', undefined, 'second-id')
@@ -220,7 +214,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.equal(fs.existsSync(path.join(h.dir, 'cursor-fixture-subcommands.jsonl')), false)
     })
     await check('history delete only forgets sPi references, closes the live owner and runs no Cursor command', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'first'); await settle(h)
       const reference = h.session.identity.reference, upper = { ...reference, locator: reference.locator.toUpperCase() }
       assert.doesNotThrow(() => requireAgentOperation(h.backend.capabilities.optional.historyDelete, true, h.backend.operationScopes.historyDelete))
@@ -254,7 +248,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       await timed.manager.recover({ sessionId: timed.id, generation: timed.target().generation }, lease)
       await ready(timed)
 
-      const h = await setup({ rediscover: true }); await ready(h); consent(h)
+      const h = await setup({ rediscover: true }); await ready(h)
       await send(h, 'before crash'); await settle(h)
       fixtureMarker(h, 'crash-on-prompt')
       await send(h, 'trigger crash'); const crashed = await settle(h, 2)
@@ -268,7 +262,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       const recovered = await ready(h)
       assert.match(assistantText(recovered), /echo: before crash/)
 
-      const bad = await setup(); await ready(bad); consent(bad)
+      const bad = await setup(); await ready(bad)
       await send(bad, 'FIXTURE_BAD_JSON'); const failed = await settle(bad)
       assert.equal(failed.state.task.outcome, 'failed')
       // Malformed traffic fails the turn at once; the transport reads exited once the process has gone.
@@ -276,7 +270,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       assert.ok(!JSON.stringify([failed, bad.events]).includes('PRIVATE_'))
     })
     await check('provider error and future updates classify cleanly without echoing private native bodies', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await send(h, 'FIXTURE_PROVIDER_ERROR'); let s = await settle(h)
       assert.equal(s.state.task.outcome, 'failed'); assert.equal(s.messages.find(m => m.role === 'assistant').ending.error.code, 'rate-limit')
       assert.ok(!JSON.stringify([s, h.events]).includes('PRIVATE_'))
@@ -306,7 +300,7 @@ process.once('beforeExit', () => { if (!completed) { console.error('FAIL cursor 
       finally { if (prevPath === undefined) delete process.env.PATH; else process.env.PATH = prevPath }
     })
     await check('unsupported features remain unsupported; disposal closes owned servers cleanly', async () => {
-      const h = await setup(); await ready(h); consent(h)
+      const h = await setup(); await ready(h)
       await assert.rejects(h.writes.compact(h.id), code('unsupported'))
       await assert.rejects(h.writes.deliver(h.id, 'steer', 'steer', []), code('unsupported'))
       await send(h, 'FIXTURE_IGNORE_SIGNALS')

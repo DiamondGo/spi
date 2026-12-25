@@ -44,7 +44,6 @@
 
 .agent-bootstrap-restoring,
 .agent-notice-banner,
-.agent-unprotected-consent,
 .agent-safety-blocked {
   padding: 8px 14px;
   font-size: 13px;
@@ -53,13 +52,6 @@
   justify-content: space-between;
   gap: 12px;
   border-bottom: 1px solid var(--border, #333);
-}
-
-.agent-unprotected-consent {
-  background: rgba(229, 192, 123, 0.14);
-  border: 1px solid rgba(229, 192, 123, 0.45);
-  border-radius: 6px;
-  margin: 4px 12px 0;
 }
 
 .agent-safety-blocked {

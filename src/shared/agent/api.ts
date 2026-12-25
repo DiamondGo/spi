@@ -29,8 +29,6 @@ export interface AgentApiCalls {
   checkHealth: Call<AgentSessionTarget, AgentHealth>
   recover: Call<AgentSessionTarget, AgentSessionBinding>
   rename: Call<Targeted<{ name: string }>, void>
-  executionConsent: Call<AgentSessionTarget, { challengeId: string }>
-  acknowledgeExecution: Call<Targeted<{ challengeId: string }>, void>
   cleanupDeleted: Call<{ cleanupId: string }, { reference: AgentPersistentReference; cleanup: 'complete' | 'pending'; cleanupId?: string }>
   pins: Call<void, readonly AgentPersistentReference[]>
   togglePin: Call<AgentPersistentReference, readonly AgentPersistentReference[]>
@@ -63,7 +61,7 @@ export const AGENT_CHANNELS = Object.freeze({
   submit: 'agent:submit', steer: 'agent:steer', followUp: 'agent:follow-up', cancel: 'agent:cancel', answer: 'agent:answer', setAutomation: 'agent:automation', editMessage: 'agent:messages-edit', updateMessage: 'agent:messages-update',
   finishEditing: 'agent:messages-finish-edit', cancelMessage: 'agent:messages-cancel', resumeMessages: 'agent:messages-resume', models: 'agent:models', selectModel: 'agent:model-select',
   setOption: 'agent:option-set', commands: 'agent:commands', invokeCommand: 'agent:command-invoke', contextUsage: 'agent:context-usage', compact: 'agent:compact', suggestName: 'agent:suggest-name',
-  executionConsent: 'agent:execution-consent', acknowledgeExecution: 'agent:execution-acknowledge', cleanupDeleted: 'agent:cleanup-deleted', checkHealth: 'agent:check-health', recover: 'agent:recover', rename: 'agent:rename', pins: 'agent:pins', togglePin: 'agent:pin-toggle',
+  cleanupDeleted: 'agent:cleanup-deleted', checkHealth: 'agent:check-health', recover: 'agent:recover', rename: 'agent:rename', pins: 'agent:pins', togglePin: 'agent:pin-toggle',
   historyList: 'agent:history-list', historyResolve: 'agent:history-resolve', historyRename: 'agent:history-rename', historyDelete: 'agent:history-delete'
 } as const satisfies Record<keyof AgentApiCalls, `agent:${string}`>)
 export const AGENT_UNSUBSCRIBE = 'agent:unsubscribe'

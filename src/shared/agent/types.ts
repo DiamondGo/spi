@@ -158,9 +158,7 @@ export interface AgentExecutionFacts {
 }
 export type AgentGateDecision =
   | { allowed: true }
-  | { allowed: false; reason: 'not-ready' | 'no-live-ui' | 'transition' | 'unhealthy' | 'stopped' | 'stale-runtime' | 'invalid-request' | 'unknown-safety' | 'confirmation-required' | 'automation-disabled' | 'unsupported' }
-/** In-memory, generation-scoped informed consent. It must never be persisted as backend permission. */
-export interface AgentUnprotectedExecutionAcknowledgement { sessionId: string; generation: number; scope: 'unprotected-execution' }
+  | { allowed: false; reason: 'not-ready' | 'no-live-ui' | 'transition' | 'unhealthy' | 'stopped' | 'stale-runtime' | 'invalid-request' | 'unknown-safety' | 'automation-disabled' | 'unsupported' }
 export type AgentCancellationResult = (
   | { status: 'requested'; taskId?: string }
   | { status: 'confirmed'; taskId?: string }

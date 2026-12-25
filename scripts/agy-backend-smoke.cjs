@@ -12,7 +12,7 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   await app.eval(`(()=>{const picker=document.querySelector('.agent-backend-picker [data-control="backend"]');picker.value='agy';picker.dispatchEvent(new Event('change',{bubbles:true}))})()`)
   await waitFor(() => app.eval(`document.querySelector('.agent-backend-picker [data-control="backend"]').value==='agy'&&!document.querySelector('.btn-new').disabled`), 'agy selected for new session')
   await app.eval(`document.querySelector('.btn-new').click()`)
-  await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='agy'&&!!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'agy session with explicit unprotected consent')
+  await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='agy'`), 'agy session opened')
   // The title-bar switch must not wait for agy to finish connecting.
   fs.writeFileSync(path.join(dir, 'marker-slow-open'), '')
   for (const backend of ['pi', 'agy']) {
@@ -41,8 +41,6 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
     await waitFor(() => app.eval(`!document.querySelector('.btn-send').disabled`), 'send button enabled')
     await app.eval(`document.querySelector('.btn-send').click()`)
   }
-  await app.eval(`document.querySelector('[data-action="acknowledge-unprotected"]').click()`)
-  await waitFor(() => app.eval(`!document.querySelector('[data-action="acknowledge-unprotected"]')`), 'consent acknowledged')
   await send('always tool please')
   await waitFor(() => app.eval(`!!document.querySelector('fieldset[data-interaction-kind="tool-approval"] button[data-choice-id="allow"]')`), 'agy approval card rendered')
   assert.equal(await app.eval(`!!document.querySelector('button[data-choice-id="forever"]')`), false)

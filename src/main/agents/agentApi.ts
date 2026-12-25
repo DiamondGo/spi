@@ -31,7 +31,7 @@ interface Dependencies {
   remote?: AgentRemoteAccess
 }
 const codes: readonly AgentOperationErrorCode[] = ['unsupported', 'unavailable', 'conflict', 'invalid-request', 'delivery-uncertain']
-const reads: readonly (keyof AgentApiCalls)[] = ['backends', 'list', 'snapshot', 'eventsSince', 'subscribe', 'checkHealth', 'pins', 'models', 'commands', 'contextUsage', 'historyList', 'historyResolve', 'executionConsent']
+const reads: readonly (keyof AgentApiCalls)[] = ['backends', 'list', 'snapshot', 'eventsSince', 'subscribe', 'checkHealth', 'pins', 'models', 'commands', 'contextUsage', 'historyList', 'historyResolve']
 /** Default production registrations stay local-only. Only a static prepared host port enables reviewed methods. */
 export function registerAgentApi(deps: Dependencies) {
   let disposed = false
@@ -119,8 +119,6 @@ export function registerAgentApi(deps: Dependencies) {
         case 'rename': await manager.rename(r.target, r.name, lease, async binding => {
           if (binding.identity.reference) await deps.catalog?.liveRenamed(binding.identity.reference, r.name.trim())
         }); break
-        case 'executionConsent': value = manager.executionConsent(r, caller.owner, deps.id(), lease); break
-        case 'acknowledgeExecution': manager.confirmExecution(r.target, caller.owner, r.challengeId, lease); break
         case 'pins': value = catalog().pins(); break
         case 'togglePin': value = await catalog().togglePin(r, lease); break
         case 'cleanupDeleted': value = catalog().cleanupDeleted(r.cleanupId, lease); break

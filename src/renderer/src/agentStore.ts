@@ -71,9 +71,6 @@ export interface AgentTabUiState {
   cancelling: boolean
   recovering: boolean
   checkingHealth: boolean
-  acknowledgingConsent: boolean
-  unprotectedConsentGeneration?: number
-  needsUnprotectedConfirmation: boolean
   operationError?: AgentLocalizedError
   healthError?: AgentLocalizedError
   syncError?: AgentLocalizedError
@@ -186,8 +183,6 @@ function defaultUiState(): AgentTabUiState {
     cancelling: false,
     recovering: false,
     checkingHealth: false,
-    acknowledgingConsent: false,
-    needsUnprotectedConfirmation: false,
     interactionResolutions: {},
     interactionAnchors: {},
     models: [],
@@ -1378,7 +1373,7 @@ export class AgentStore {
   canSelectBackend(tabKey: string): boolean {
     const tab = this.state.tabs[tabKey]
     return Boolean(!this.disposed && this.state.connected && !this.state.readOnly && tab &&
-      !tab.ui.backendSwitching && !tab.ui.submitting && !tab.ui.acknowledgingConsent &&
+      !tab.ui.backendSwitching && !tab.ui.submitting &&
       !tab.ui.cancelling && !tab.ui.checkingHealth && isEmptyNewSession(tab))
   }
 
@@ -1661,13 +1656,7 @@ export class AgentStore {
             recovering: false,
             healthError: generationChanged ? undefined : existing.ui.healthError,
             syncError: undefined,
-            ...(generationChanged
-              ? {
-                  unprotectedConsentGeneration: undefined,
-                  needsUnprotectedConfirmation: false,
-                  backendSelectable: false,
-                }
-              : {}),
+            ...(generationChanged ? { backendSelectable: false } : {}),
           }
         : { ...defaultUiState(), backendSwitching: options.backendSwitching }
 
@@ -2196,92 +2185,6 @@ export class AgentStore {
     }))
   }
 
-  /**
-   * Explicit human confirmation for known unprotected execution:
-   * calls server executionConsent(target) -> acknowledgeExecution({ target, challengeId }),
-   * setting UI consent ONLY when both succeed and the current generation matches.
-   */
-  async acknowledgeUnprotectedExecution(tabKey: string): Promise<boolean> {
-    const tab = this.state.tabs[tabKey]
-    if (!tab?.binding || this.state.readOnly || tab.healthMode !== 'active' || tab.ui.backendSwitching) return false
-    const safety = tab.snapshot?.capabilities.safety
-    if (safety?.preExecutionGate.level !== 'unsupported') return false
-
-    const target: AgentSessionTarget = {
-      sessionId: tab.binding.sessionId,
-      generation: tab.binding.generation,
-    }
-
-    if (
-      typeof this.ports.api.executionConsent !== 'function' ||
-      typeof this.ports.api.acknowledgeExecution !== 'function'
-    ) {
-      this.patchTab(tabKey, t => ({
-        ...t,
-        ui: { ...t.ui, operationError: { kind: 'operation', code: 'unsupported' } },
-      }))
-      return false
-    }
-
-    this.patchTab(tabKey, t => ({
-      ...t,
-      ui: { ...t.ui, acknowledgingConsent: true, operationError: undefined },
-    }))
-
-    try {
-      const challenge = await this.ports.api.executionConsent(target)
-      if (this.disposed) return false
-      if (!challenge.ok) {
-        this.patchTab(tabKey, t =>
-          t.binding?.generation !== target.generation
-            ? t
-            : { ...t, ui: { ...t.ui, operationError: { kind: 'operation', code: challenge.error.code } } }
-        )
-        return false
-      }
-
-      // Check generation didn't change while awaiting challenge.
-      const midTab = this.state.tabs[tabKey]
-      if (!midTab?.binding || midTab.binding.generation !== target.generation || midTab.healthMode !== 'active') {
-        return false
-      }
-
-      const ack = await this.ports.api.acknowledgeExecution({
-        target,
-        challengeId: challenge.value.challengeId,
-      })
-      if (this.disposed) return false
-      if (!ack.ok) {
-        this.patchTab(tabKey, t =>
-          t.binding?.generation !== target.generation
-            ? t
-            : { ...t, ui: { ...t.ui, operationError: { kind: 'operation', code: ack.error.code } } }
-        )
-        return false
-      }
-
-      let committed = false
-      this.patchTab(tabKey, t => {
-        if (!t.binding || t.binding.generation !== target.generation || t.healthMode !== 'active') {
-          return t
-        }
-        committed = true
-        return {
-          ...t,
-          ui: {
-            ...t.ui,
-            unprotectedConsentGeneration: target.generation,
-            needsUnprotectedConfirmation: false,
-            operationError: undefined,
-          },
-        }
-      })
-      return committed
-    } finally {
-      this.patchTab(tabKey, t => ({ ...t, ui: { ...t.ui, acknowledgingConsent: false } }))
-    }
-  }
-
   async submitDraft(tabKey: string, imageFallbackLabel = '(Image)'): Promise<void> {
     const existingFlight = this.submitFlights.get(tabKey)
     if (existingFlight) return existingFlight
@@ -2469,20 +2372,6 @@ export class AgentStore {
       this.patchTab(tabKey, t => ({
         ...t,
         ui: { ...t.ui, operationError: { kind: 'operation', code: 'unavailable' } },
-      }))
-      return Promise.reject(new AgentOperationError('unavailable'))
-    }
-    if (
-      safety?.preExecutionGate.level === 'unsupported' &&
-      tab.ui.unprotectedConsentGeneration !== target.generation
-    ) {
-      this.patchTab(tabKey, t => ({
-        ...t,
-        ui: {
-          ...t.ui,
-          needsUnprotectedConfirmation: true,
-          operationError: { kind: 'ui', code: 'unprotected-consent-required' },
-        },
       }))
       return Promise.reject(new AgentOperationError('unavailable'))
     }

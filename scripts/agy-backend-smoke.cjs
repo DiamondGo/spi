@@ -6,11 +6,15 @@ module.exports = async function ({ app, waitFor, pass, fill, workspace, artifact
   const lines = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []
   const acp = () => lines(path.join(dir, 'acp.jsonl'))
   const store = () => fs.existsSync(path.join(dir, 'conversations.json')) ? JSON.parse(fs.readFileSync(path.join(dir, 'conversations.json'), 'utf8')) : {}
-  await waitFor(() => app.eval(`Array.from(document.querySelectorAll('[data-control="backend"] option')).some(o=>o.value==='agy')`), 'agy in production backend picker')
+  await waitFor(() => app.eval(`!!document.querySelector('.app-settings-button')`), 'settings button present')
+  await app.eval(`document.querySelector('.app-settings-button').click()`)
+  await waitFor(() => app.eval(`Array.from(document.querySelectorAll('.app-settings-dialog [data-setting="defaultBackend"] option')).some(o=>o.value==='agy')`), 'agy in settings default-backend picker')
   const agy = (await H.agent(app, 'backends')).find(b => b.agentBackendId === 'agy')
   assert.equal(agy.availability.status, 'available'); assert.deepEqual(agy.profiles.map(p => p.id), ['acp'])
-  await app.eval(`(()=>{const picker=document.querySelector('.agent-backend-picker [data-control="backend"]');picker.value='agy';picker.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await waitFor(() => app.eval(`document.querySelector('.agent-backend-picker [data-control="backend"]').value==='agy'&&!document.querySelector('.btn-new').disabled`), 'agy selected for new session')
+  await app.eval(`(()=>{const picker=document.querySelector('.app-settings-dialog [data-setting="defaultBackend"]');picker.value='agy';picker.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+  await waitFor(() => app.eval(`document.querySelector('.app-settings-dialog [data-setting="defaultBackend"]').value==='agy'`), 'agy set as default backend')
+  await app.eval(`document.querySelector('.app-settings-dialog .settings-close').click()`)
+  await waitFor(() => app.eval(`!document.querySelector('.app-settings-dialog')&&!document.querySelector('.btn-new').disabled`), 'settings closed, new session enabled')
   await app.eval(`document.querySelector('.btn-new').click()`)
   await waitFor(() => app.eval(`document.querySelector('.session-tab.active')?.dataset.backendId==='agy'`), 'agy session opened')
   // The title-bar switch must not wait for agy to finish connecting.

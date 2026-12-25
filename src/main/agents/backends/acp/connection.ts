@@ -39,6 +39,8 @@ export class AcpConnection {
   private owned = false
   private malformed = false
   private buffer = ''
+  private frames: string[] = []
+  private deferred?: ReturnType<typeof setImmediate>
   private stderr = ''
   private timers: ReturnType<typeof setTimeout>[] = []
   private grouped = process.platform !== 'win32'
@@ -59,19 +61,21 @@ export class AcpConnection {
       try {
         this.buffer += decoder.write(data)
         let end: number
-        while (!this.malformed && (end = this.buffer.indexOf('\n')) !== -1) {
+        while ((end = this.buffer.indexOf('\n')) !== -1) {
           const line = this.buffer.slice(0, end); this.buffer = this.buffer.slice(end + 1)
           if (Buffer.byteLength(line) > this.lineLimit) throw new Error('acp-frame-limit')
-          if (line.trim()) this.receive(record(JSON.parse(line)))
+          if (line.trim()) this.frames.push(line)
         }
         if (Buffer.byteLength(this.buffer) > this.lineLimit) throw new Error('acp-frame-limit')
-      } catch { this.fail() }
+      } catch { this.fail(); return }
+      if (!this.deferred) this.drain(false)
     })
     this.child.stderr.on('data', data => { this.stderr = (this.stderr + String(data)).slice(-8192) })
     this.child.stdin.on('error', () => { /* Reported by close. */ })
     this.closed = new Promise(resolve => {
       const done = (code: number | null, signal: NodeJS.Signals | null) => {
         if (this.ended) return
+        this.drain(true)
         this.ended = true
         for (const timer of this.timers) clearTimeout(timer)
         for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(new AcpClosedError()) }
@@ -106,27 +110,43 @@ export class AcpConnection {
     try { this.write({ id, result }); return true } catch { return false }
   }
   canRespond(id: AcpId): boolean { return this.alive && this.incoming.has(id) }
-  private receive(frame: Json): void {
+  /**
+   * A response resumes its awaiting caller only after microtasks run, while frames read in the same
+   * chunk would otherwise be handled synchronously first (e.g. updates right after `session/new`,
+   * before the caller knows the new session ID). Frames after a response therefore wait one macrotask.
+   * On exit, everything still queued is delivered before pending requests are rejected.
+   */
+  private drain(final: boolean): void {
+    if (this.deferred) { clearImmediate(this.deferred); this.deferred = undefined }
+    try {
+      while (!this.ended && !this.malformed && this.frames.length) {
+        const responded = this.receive(record(JSON.parse(this.frames.shift()!)))
+        if (responded && this.frames.length && !final) { this.deferred = setImmediate(() => { this.deferred = undefined; this.drain(false) }); return }
+      }
+    } catch { this.fail() }
+  }
+  private receive(frame: Json): boolean {
     if (frame.jsonrpc !== '2.0') throw new Error('acp-frame')
     if (typeof frame.method === 'string') {
       const params = record(frame.params)
-      if (frame.id === undefined) { this.handlers.notification(frame.method, params); return }
+      if (frame.id === undefined) { this.handlers.notification(frame.method, params); return false }
       if (!acpId(frame.id)) throw new Error('acp-request-id')
       const id = frame.id
       if (this.incoming.has(id) || this.incoming.size >= 64) throw new Error('acp-request-limit')
       this.incoming.add(id)
       if (!this.handlers.request(id, frame.method, params) && this.incoming.delete(id)) this.write({ id, error: { code: -32601, message: 'Method not supported' } })
-      return
+      return false
     }
     if (typeof frame.id !== 'number' || Object.hasOwn(frame, 'result') === Object.hasOwn(frame, 'error')) throw new Error('acp-response')
     const entry = this.pending.get(frame.id)
     // A response to an abandoned (timed-out) request is harmless; an unknown ID is not.
-    if (!entry) { if (frame.id > this.nextId || frame.id < 1) throw new Error('acp-unknown-response'); return }
+    if (!entry) { if (frame.id > this.nextId || frame.id < 1) throw new Error('acp-unknown-response'); return false }
     this.pending.delete(frame.id); clearTimeout(entry.timer)
     if (frame.error !== undefined) {
       const message = record(frame.error).message
       entry.reject(new AcpRemoteError(typeof message === 'string' ? message.slice(0, 8192) : ''))
     } else entry.resolve(record(frame.result))
+    return true
   }
   private signal(value: NodeJS.Signals): void {
     if (this.ended || !this.child.pid) return

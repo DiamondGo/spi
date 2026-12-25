@@ -30,15 +30,18 @@ function config(state) {
     { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: state.mode, options: MODES }
   ]
 }
-function opened(id, state) {
-  setImmediate(() => {
-    const commands = marker('no-compact')
-      ? [{ name: 'review', description: 'Review the diff' }, { name: 'bad name!' }]
-      : [{ name: 'compact', description: 'Free up context', input: { hint: '<instructions>' } }, { name: 'review', description: 'Review the diff' }, { name: 'plugin:tool', description: 'Plugin command' }, { name: 'bad name!' }]
-    update(id, { sessionUpdate: 'available_commands_update', availableCommands: commands }, false)
-    update(id, { sessionUpdate: 'usage_update', used: state.used, size: 200000, _meta: { '_claude/model': 'claude-fixture' } }, false)
-  })
+function followUps(state) {
+  const commands = marker('no-compact')
+    ? [{ name: 'review', description: 'Review the diff' }, { name: 'bad name!' }]
+    : [{ name: 'compact', description: 'Free up context', input: { hint: '<instructions>' } }, { name: 'review', description: 'Review the diff' }, { name: 'plugin:tool', description: 'Plugin command' }, { name: 'bad name!' }]
+  return [{ sessionUpdate: 'available_commands_update', availableCommands: commands }, { sessionUpdate: 'usage_update', used: state.used, size: 200000, _meta: { '_claude/model': 'claude-fixture' } }]
+}
+function openResult(id, state) {
   return { sessionId: id, modes: { currentModeId: state.mode, availableModes: MODES.map(mode => ({ id: mode.value, name: mode.name })) }, configOptions: marker('no-models') ? config(state).filter(option => option.id !== 'model') : config(state) }
+}
+function opened(id, state) {
+  setImmediate(() => { for (const value of followUps(state)) update(id, value, false) })
+  return openResult(id, state)
 }
 function request(method, params) {
   const requestId = ++requestSeq
@@ -133,7 +136,10 @@ async function receive(frame) {
       if (marker('logged-out')) return fail('Authentication required')
       const id = randomUUID(), state = stateFor(id, frame.params.cwd)
       const store = load(); store[id] = { id, cwd: frame.params.cwd, title: '', updatedAt: new Date().toISOString(), history: [] }; save(store)
-      return reply(opened(id, state))
+      // One write: the client reads the reply and the follow-up updates in a single chunk.
+      const frames = [{ id: frame.id, result: openResult(id, state) }, ...followUps(state).map(value => ({ method: 'session/update', params: { sessionId: id, update: value } }))]
+      process.stdout.write(frames.map(item => JSON.stringify({ jsonrpc: '2.0', ...item })).join('\n') + '\n')
+      return
     }
     case 'session/load': {
       if (marker('hang-open')) return

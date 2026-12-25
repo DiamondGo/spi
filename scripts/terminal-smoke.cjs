@@ -32,7 +32,7 @@ module.exports = async function ({ app, stop, waitFor, pass, fill, artifacts, wo
   try {
     a=(await H.agent(app,'list'))[0].sessionId
     assert.equal(await evaluate(`document.querySelectorAll('.input-options select').length`),1)
-    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.tb-details select'),select=>select.dataset.control)`),['model','backend','thinking'])
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.tb-details select'),select=>select.dataset.control)`),['backend','model','thinking'])
     assert.equal(await evaluate(`document.querySelectorAll('.tb-yolo input[role="switch"]').length`),1)
     assert.equal(await evaluate(`!!document.querySelector('.permissions,.permission-settings')`),false)
     assert.equal((await H.agent(app,'snapshot',await H.target(app,a))).automation.enabled,false)

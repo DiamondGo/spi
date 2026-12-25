@@ -204,6 +204,27 @@ export function AgentTitleBar({
       {activeTab && snapshot && (
         <div className="tb-details">
           <AgentTitleSelect
+            label={t('后端')}
+            text={selectedBackend?.label ?? activeTab.agentBackendId}
+            detail={backendDetail}
+            className="tb-backend"
+            value={activeTab.agentBackendId}
+            disabled={readOnly || !backendSelectable}
+            onChange={e => void store.selectBackend(activeTab.key, e.target.value)}
+          >
+            {!selectedBackend && <option value={activeTab.agentBackendId}>{activeTab.agentBackendId}</option>}
+            {backends.map(backend => (
+              <option
+                key={backend.agentBackendId}
+                value={backend.agentBackendId}
+                disabled={backend.availability?.status === 'unavailable' || !backend.profiles.length}
+              >
+                {backend.label}{backend.availability?.status === 'unavailable' ? ` (${t('不可用')})` : ''}
+              </option>
+            ))}
+          </AgentTitleSelect>
+
+          <AgentTitleSelect
             label={t('模型')}
             text={t('模型：{name}', {
               name:
@@ -225,27 +246,6 @@ export function AgentTitleBar({
             {activeTab.ui.models.map(m => (
               <option key={m.key} value={m.key}>
                 {m.label}
-              </option>
-            ))}
-          </AgentTitleSelect>
-
-          <AgentTitleSelect
-            label={t('后端')}
-            text={selectedBackend?.label ?? activeTab.agentBackendId}
-            detail={backendDetail}
-            className="tb-backend"
-            value={activeTab.agentBackendId}
-            disabled={readOnly || !backendSelectable}
-            onChange={e => void store.selectBackend(activeTab.key, e.target.value)}
-          >
-            {!selectedBackend && <option value={activeTab.agentBackendId}>{activeTab.agentBackendId}</option>}
-            {backends.map(backend => (
-              <option
-                key={backend.agentBackendId}
-                value={backend.agentBackendId}
-                disabled={backend.availability?.status === 'unavailable' || !backend.profiles.length}
-              >
-                {backend.label}{backend.availability?.status === 'unavailable' ? ` (${t('不可用')})` : ''}
               </option>
             ))}
           </AgentTitleSelect>

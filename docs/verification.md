@@ -1,5 +1,11 @@
 # Distribution verification / 分发验收
 
+## 0.5.11: GitHub and npm public; release verified
+
+- [GitHub v0.5.11](https://github.com/DiamondGo/spi/releases/tag/v0.5.11) is public/stable and latest, published 2026-12-26 17:46:41 UTC, from source **`28715e9`**. It persists the YOLO selection per session in `spi-settings.json` and restores it into the projection and backend session on reopen.
+- [Native release 51976778595](https://github.com/DiamondGo/spi/actions/runs/51976778595) passed all four native targets and publication after three bounded reruns of the failed jobs: darwin-x64 needed one rerun for a `cursor connected` timeout, linux-arm64 two for the recurring `remote terminal SPI_AFTER_DROP` timeout, and darwin-arm64 two (one `promoted composer` timeout, then a runner-level cancellation with zero steps). [Checks 51976776563](https://github.com/DiamondGo/spi/actions/runs/51976776563) passed on the release source. All **11 public assets** were uploaded.
+- **npm `spi-agent-gui@0.5.11` is public and npm latest is 0.5.11.** SHA-1 `f61a963dda78a9b4cf60dc935be9796b92413dee`, integrity `sha512-yxTLkZll…Ll89A==`.
+
 ## 0.5.10: GitHub and npm public; release verified
 
 - [GitHub v0.5.10](https://github.com/DiamondGo/spi/releases/tag/v0.5.10) is public/stable and latest, published 2026-12-25 20:34:22 UTC, from source **`fa6dfe8c`**. It renders assistant output as Markdown (streaming-incremental `marked`) and moves the default backend/profile pickers from the sidebar into Settings.

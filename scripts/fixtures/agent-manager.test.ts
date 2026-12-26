@@ -27,7 +27,7 @@ function managementPort() {
     answerInteraction: (_id: string, _interactionId: string, _payload: unknown) => empty,
     selectModel: (id: string, nativeSelection: string) => { record('selectModel', id, nativeSelection); return empty },
     setOption: (id: string, option: string, value: string | boolean) => { record('setOption', id, option, value); return empty },
-    setAutomationEnabled() {},
+    setAutomationEnabled(id: string, enabled: boolean) { record('setAutomationEnabled', id, enabled) },
     sendCommand() { throw Error('This method must never be exported') }
   }
   const contract: AgentManagedOperations = operations
@@ -152,6 +152,26 @@ async function main() {
     const operations = { ...createPiManagedOperations(view), shutdown: () => failed }
     const bound = manager.registerBackend(new FixtureAgentBackend('pi'), operations)
     assert.equal(bound.shutdown(), failed); await assert.rejects(failed, /synthetic shutdown rejection/)
+  })
+  await check('YOLO selection persists across managers and restores into projection and backend operations on reopen', async () => {
+    const store: Record<string, boolean> = {}
+    const persistence = { read: () => ({ ...store }), write: (record: Record<string, boolean>) => { for (const key of Object.keys(store)) delete store[key]; Object.assign(store, record) } }
+    const context = { identity: { sessionId: 'yolo-session', agentBackendId: 'fixture-memory', profileId: 'test-profile' }, cwd: '/synthetic-workspace' }
+    const first = new AgentManager(); first.automationPersistence = persistence
+    const firstOps = managementPort(); first.registerBackend(new FixtureAgentBackend(), firstOps)
+    await first.openSession(structuredClone(context))
+    assert.equal(first.currentSessionSnapshot('yolo-session').automation.enabled, false)
+    first.observeAutomation('fixture-memory', 'yolo-session', true)
+    assert.equal(first.currentSessionSnapshot('yolo-session').automation.enabled, true)
+    assert.deepEqual(store, { [JSON.stringify(['fixture-memory', 'yolo-session'])]: true })
+    // Simulate an app restart: a fresh manager with the same persisted record.
+    const second = new AgentManager(); second.automationPersistence = persistence
+    const secondOps = managementPort(); second.registerBackend(new FixtureAgentBackend(), secondOps)
+    await second.openSession(structuredClone(context))
+    assert.equal(second.currentSessionSnapshot('yolo-session').automation.enabled, true)
+    assert.equal(secondOps.calls.some(call => call.operation === 'setAutomationEnabled' && call.args[0] === 'yolo-session' && call.args[1] === true), true)
+    second.observeAutomation('fixture-memory', 'yolo-session', false)
+    assert.deepEqual(store, {}) // Only true selections are persisted; turning off clears the record.
   })
   console.log('RESULT PASS', checks, 'AgentManager/registered Pi ports checks')
 }

@@ -245,6 +245,10 @@ function startApplicationCore(dependencies: ApplicationCoreDependencies, service
     ensureRunning()
     if (agentManager) return agentManager
     const owner = new AgentManager()
+    owner.automationPersistence = {
+      read: () => getSettings().get().yoloSelections,
+      write: record => { getSettings().update({ yoloSelections: record }) }
+    }
     const hasUi = (id?: string) => localWindows().some(w => !w.webContents.isCrashed() && w.webContents.getOSProcessId() > 0) ||
       !!(id && agentRemote && owner.listSessionBindings().some(binding => binding.sessionId === id && agentRemote!.hasLiveUi(binding)))
     new PiAgentBackend({

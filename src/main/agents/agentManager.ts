@@ -88,6 +88,22 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
   private nextGeneration = 0
   private readonly automationPolicies = new Map<string, AutomationEligibility>()
   private readonly automationSelections = new Map<string, boolean>()
+  /** Optional persistence for YOLO selections, keyed by JSON.stringify([backendId, sessionId]). */
+  automationPersistence?: { read(): Record<string, boolean> | undefined; write(record: Record<string, boolean>): void }
+  private automationKey(backendId: string, id: string): string { return JSON.stringify([backendId, id]) }
+  private persistAutomation(): void {
+    if (!this.automationPersistence) return
+    const record: Record<string, boolean> = {}
+    for (const [key, enabled] of this.automationSelections) if (enabled) record[key] = true
+    this.automationPersistence.write(record)
+  }
+  private restoredAutomation(backendId: string, id: string): boolean {
+    const key = this.automationKey(backendId, id)
+    if (this.automationSelections.has(key)) return this.automationSelections.get(key) === true
+    const persisted = this.automationPersistence?.read()?.[key]
+    if (typeof persisted === 'boolean') { this.automationSelections.set(key, persisted); return persisted }
+    return false
+  }
   /** Internal owner binding only; intentionally not an IPC or remote entry point. */
   async openSession(context: Omit<AgentBackendSessionContext, 'emit'>): Promise<import('../../shared/agent/types').AgentSessionIdentity> {
     context = structuredClone(context)
@@ -99,7 +115,8 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
     const entry: ProjectedSession = { projection, backendId: backend.agentBackendId, mode: 'active' }
     this.sessions.set(context.identity.sessionId, entry)
     this.localOnlySessions.add(context.identity.sessionId) // Before backend code can emit or start a writer.
-    projection.setAutomation(this.automationSelections.get(JSON.stringify([entry.backendId, context.identity.sessionId])) ?? false)
+    const restoredYolo = this.restoredAutomation(entry.backendId, context.identity.sessionId)
+    projection.setAutomation(restoredYolo)
     try {
       const creation = { ...structuredClone(context), emit: (event: import('../../shared/agent/events').AgentBackendEvent) => { if (this.sessions.get(context.identity.sessionId) === entry && entry.projection === projection) {
         if (event.change.type === 'identity') {
@@ -118,6 +135,7 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
         rename: name => this.getBackendOperations(entry.backendId).renameSession(context.identity.sessionId, name),
         close: () => session.dispose()
       }
+      if (restoredYolo) { try { this.getBackendOperations(entry.backendId).setAutomationEnabled(context.identity.sessionId, true) } catch { projection.setAutomation(false) } }
       projection.lifecycle('open'); this.refreshProjectedQueue(context.identity.sessionId)
       return structuredClone(session.identity)
     } catch (error) {
@@ -161,8 +179,9 @@ export class AgentManager implements AgentSafetyDecisions, AgentOperationPolicie
     if (outbox?.hasSession(id)) { const { sessionId: _, ...queue } = outbox.snapshot(id); entry.projection.queue(queue) }
   }
   observeAutomation(backendId: string, id: string, enabled?: boolean): void {
-    const key = JSON.stringify([backendId, id])
+    const key = this.automationKey(backendId, id)
     if (enabled === undefined) this.automationSelections.delete(key); else this.automationSelections.set(key, enabled)
+    this.persistAutomation()
     const entry = this.sessions.get(id)
     if (entry?.backendId === backendId) entry.projection.setAutomation(enabled ?? false)
   }

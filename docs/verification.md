@@ -1,10 +1,10 @@
 # Distribution verification / 分发验收
 
-## 0.5.10: GitHub public; npm pending
+## 0.5.10: GitHub and npm public; release verified
 
 - [GitHub v0.5.10](https://github.com/DiamondGo/spi/releases/tag/v0.5.10) is public/stable and latest, published 2026-12-25 20:34:22 UTC, from source **`fa6dfe8c`**. It renders assistant output as Markdown (streaming-incremental `marked`) and moves the default backend/profile pickers from the sidebar into Settings.
 - [Native release 51842075464](https://github.com/DiamondGo/spi/actions/runs/51842075464) passed all four native targets and publication after one bounded rerun of the failed jobs: the first two tag runs failed only on backend smokes that still used the removed sidebar picker (fixed in `446f437` and `fa6dfe8`); the final run needed one rerun of linux-arm64 for the recurring `remote terminal SPI_AFTER_DROP` timeout. [Checks 51842072226](https://github.com/DiamondGo/spi/actions/runs/51842072226) passed on the final source. All **11 public assets** were uploaded.
-- **npm pending.** The prepared `dist/npm-package` (version 0.5.10, seven files) failed to publish with the local `~/.npmrc` token (`whoami` 401, `publish` 404 — stale token); npm latest is still 0.5.9. The maintainer needs to refresh the token and publish the prepared package, then verify the public tarball and a fresh `pi install`.
+- **npm `spi-agent-gui@0.5.10` is public and npm latest is 0.5.10.** Published after refreshing the local token (the previous one had expired; the new token needed a `//registry.npmjs.org/` prefix and a bypass-2FA setting). The anonymously downloaded tarball contains exactly seven files (no desktop binaries), SHA-256 `fea130b65e1c6cf0ee789459e6fe6a91bc45f05861e575cb24a42ddc79cb09b9`, SHA-1 `149f73f65031ba9be4146a7c8a298db885cdf198`, integrity `sha512-UHfe93yD…etItKny8mn0VA==`.
 
 ## 0.5.9: GitHub and npm public; release verified
 
